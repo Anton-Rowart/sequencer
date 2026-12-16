@@ -1,17 +1,60 @@
-const engine = require("./build/Release/engine.node");
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const path = require("path"),
+	fs = require("fs"),
+	os = require("os");
+
+const logPath = path.join(os.homedir(), "sequencer-debug.log");
+
+fs.writeFileSync(logPath, "");
+
+function log(message) {
+	fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${message}\n`);
+}
+
+function logError(error) {
+	log(error?.stack || String(error));
+}
+
+process.on("uncaughtExceptionMonitor", logError);
+process.on("unhandledRejection", logError);
+
+log("Application started");
+log(`Platform: ${process.platform}`);
+log(`Architecture: ${process.arch}`);
+log(`Electron: ${process.versions.electron}`);
+log(`Node: ${process.versions.node}`);
+log(`Packaged: ${app.isPackaged}`);
+log(`Resources: ${process.resourcesPath}`);
+log(`Directory: ${__dirname}`);
+
+const enginePath = path.join(__dirname, "build", "Release", "engine.node");
+
+log(`Engine path: ${enginePath}`);
+log(`Engine exists: ${fs.existsSync(enginePath)}`);
+
+log("Loading engine.node");
+
+const engine = require(enginePath);
+
+log("Native engine loaded");
+log("Calling engine.hello");
 
 console.log(engine.hello());
 
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
-const path = require("path"),
-	fs = require("fs");
+log("engine.hello completed");
 
 let midi, midiError;
 
 try {
+	log("Loading @julusian/midi");
+
 	midi = require("@julusian/midi");
+
+	log("@julusian/midi loaded");
 } catch (e) {
 	midiError = e.message;
+
+	logError(e);
 }
 
 let win,
@@ -79,18 +122,48 @@ function setBpm(value) {
 }
 
 function initLink() {
+	log("initLink started");
+
+	log("Calling engine.enableLink");
+
 	engine.enableLink(true);
+
+	log("engine.enableLink completed");
+	log("Calling syncPattern");
 
 	syncPattern();
 
+	log("syncPattern completed");
+	log("Calling engine.startEngine");
+
 	engine.startEngine();
+
+	log("engine.startEngine completed");
+	log("Calling engine.getBpm");
 
 	bpm = engine.getBpm();
 
+	log(`engine.getBpm completed: ${bpm}`);
+
+	let firstTick = true;
+
 	linkTimer = setInterval(() => {
+		if (firstTick) log("First engine tick: getBpm");
+
 		const nextBpm = engine.getBpm();
+
+		if (firstTick) log("First engine tick: isPlaying");
+
 		const nextRunning = engine.isPlaying();
+
+		if (firstTick) log("First engine tick: getCurrentStep");
+
 		const nextCurrent = engine.getCurrentStep();
+
+		if (firstTick) {
+			log("First engine tick completed");
+			firstTick = false;
+		}
 
 		let changed = false;
 
@@ -118,15 +191,21 @@ function initLink() {
 		if (changed) emit();
 	}, 16);
 
+	log("initLink completed");
+
 	console.log("Native engine started");
 }
 
 function shutdownLink() {
+	log("shutdownLink started");
+
 	clearInterval(linkTimer);
 
 	linkTimer = null;
 
 	engine.shutdown();
+
+	log("shutdownLink completed");
 }
 
 function play() {
@@ -243,6 +322,8 @@ ipcMain.handle("ports", () =>
 
 ipcMain.handle("connect", (_, cfg) => {
 	try {
+		log("Connecting MIDI controller");
+
 		disconnectController();
 
 		if (!midi) throw Error(midiError);
@@ -276,8 +357,12 @@ ipcMain.handle("connect", (_, cfg) => {
 
 		render();
 
+		log("MIDI controller connected");
+
 		return "Controller connected";
 	} catch (e) {
+		logError(e);
+
 		disconnectController();
 
 		return e.message;
@@ -304,7 +389,11 @@ ipcMain.handle("virtual-port", (_, cfg) => {
 
 		if (engine.isPlaying()) stop();
 
+		log(`Opening MIDI port: ${name}`);
+
 		engine.openMidiPort(name, cfg.type === "existing");
+
+		log("MIDI port opened");
 
 		portName = name;
 
@@ -312,6 +401,8 @@ ipcMain.handle("virtual-port", (_, cfg) => {
 
 		return "MIDI output: " + name;
 	} catch (e) {
+		logError(e);
+
 		return e.message;
 	}
 });
@@ -400,6 +491,8 @@ ipcMain.handle("pattern", async (_, a) => {
 
 		return "Loaded: " + p.name;
 	} catch (e) {
+		logError(e);
+
 		return e.message;
 	}
 });
@@ -458,27 +551,87 @@ ipcMain.handle("action", (_, a) => {
 	emit();
 });
 
-app.whenReady().then(() => {
-	initLink();
-
-	win = new BrowserWindow({
-		width: 760,
-		height: 800,
-		minWidth: 480,
-		minHeight: 560,
-		webPreferences: {
-			preload: path.join(__dirname, "preload.js"),
-			contextIsolation: true,
-			nodeIntegration: false,
-		},
-	});
-
-	win.webContents.on("did-finish-load", emit);
-
-	win.loadFile("index.html");
+app.on("child-process-gone", (_, details) => {
+	log(`Child process gone: ${JSON.stringify(details)}`);
 });
 
+log("Waiting for Electron ready");
+
+app
+	.whenReady()
+	.then(async () => {
+		log("Electron ready");
+
+		initLink();
+
+		log("Creating BrowserWindow");
+
+		win = new BrowserWindow({
+			width: 760,
+			height: 800,
+			minWidth: 480,
+			minHeight: 560,
+			webPreferences: {
+				preload: path.join(__dirname, "preload.js"),
+				contextIsolation: true,
+				nodeIntegration: false,
+			},
+		});
+
+		log("BrowserWindow created");
+
+		win.on("show", () => {
+			log("BrowserWindow shown");
+		});
+
+		win.on("unresponsive", () => {
+			log("BrowserWindow unresponsive");
+		});
+
+		win.on("closed", () => {
+			log("BrowserWindow closed");
+		});
+
+		win.webContents.on("did-finish-load", () => {
+			log("Renderer loaded");
+
+			emit();
+		});
+
+		win.webContents.on("did-fail-load", (_, code, description) => {
+			log(`Renderer failed: ${code} ${description}`);
+		});
+
+		win.webContents.on("render-process-gone", (_, details) => {
+			log(`Renderer process gone: ${JSON.stringify(details)}`);
+		});
+
+		win.webContents.on("preload-error", (_, preloadPath, error) => {
+			log(`Preload error: ${preloadPath}`);
+
+			logError(error);
+		});
+
+		const indexPath = path.join(__dirname, "index.html");
+
+		log(`Loading HTML: ${indexPath}`);
+		log(`HTML exists: ${fs.existsSync(indexPath)}`);
+
+		await win.loadFile(indexPath);
+
+		log("Application startup completed");
+	})
+	.catch((error) => {
+		logError(error);
+
+		dialog.showErrorBox("Sequencer startup error", `${error.message}\n\nDebug log: ${logPath}`);
+
+		app.exit(1);
+	});
+
 app.on("window-all-closed", () => {
+	log("All windows closed");
+
 	shutdownLink();
 	disconnectController();
 
