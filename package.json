@@ -20,6 +20,10 @@
 	"build": {
 		"appId": "com.rowart.sequencer",
 		"productName": "Sequencer",
+		"files": [
+			"**/*",
+			"build/Release/engine.node"
+		],
 		"asarUnpack": [
 			"build/Release/engine.node"
 		],
