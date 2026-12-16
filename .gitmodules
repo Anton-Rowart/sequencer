@@ -1,0 +1,6 @@
+[submodule "vendor/link"]
+	path = vendor/link
+	url = https://github.com/Ableton/link.git
+[submodule "vendor/rtmidi"]
+	path = vendor/rtmidi
+	url = https://github.com/thestk/rtmidi.git

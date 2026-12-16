@@ -1,0 +1,1 @@
+cmd_Release/engine.node := c++ -bundle -undefined dynamic_lookup -Wl,-search_paths_first -mmacosx-version-min=13.5 -arch arm64 -L./Release -stdlib=libc++  -o Release/engine.node Release/obj.target/engine/native/engine.o Release/obj.target/engine/vendor/rtmidi/RtMidi.o -framework CoreMIDI -framework CoreAudio -framework CoreFoundation

@@ -1,39 +1,486 @@
-const {app,BrowserWindow,ipcMain,dialog}=require('electron');
-const path=require('path'),fs=require('fs');
-let midi,midiError;try{midi=require('@julusian/midi');}catch(e){midiError=e.message;}
-let win,mi,mo,seq,timer,current=-1,bpm=120,due,mode=4,portName='',clockCount=0;
-const notes=[36,38,42,46,39,45,37,56];
-const palette=[{id:5,hex:'#ff3030'},{id:9,hex:'#ff8b30'},{id:13,hex:'#ffe030'},{id:21,hex:'#35e050'},{id:37,hex:'#30dfdf'},{id:45,hex:'#3070ff'},{id:53,hex:'#a050ff'},{id:57,hex:'#ff50b0'}];
-let colors=notes.map((_,i)=>palette[i].id),steps=makeSteps();
-function makeSteps(){return Array.from({length:mode},()=>Array(64/mode).fill(false));}
-function emit(){if(win&&!win.isDestroyed())win.webContents.send('state',{steps,current,running:!!timer,bpm,mode,colors,palette,portName});}
-function send(port,msg){if(port)port.sendMessage(msg);}
-function silence(){for(const n of notes)send(seq,[0x89,n,0]);}
-function pad(t,s){return (7-(t*(8/mode)+Math.floor(s/8)))*8+s%8;}
-function paint(t,s){send(mo,[0x96,pad(t,s),steps[t][s]?colors[t]:0]);}
-function render(){steps.forEach((r,t)=>r.forEach((_,s)=>paint(t,s)));cursor();transportLed();}
-function cursor(){for(let i=0;i<8;i++)send(mo,[0x90,100+i,current>=0&&current%8===i?127:0]);}
-function toggle(t,s){if(!Number.isInteger(t)||!Number.isInteger(s)||!steps[t]||s<0||s>=steps[t].length)return;steps[t][s]=!steps[t][s];paint(t,s);emit();}
-// MIDI clock master: 24 pulses per quarter note, shared with the step scheduler.
-function transportLed(){send(mo,[0x90,0x70,timer?1:0]);}
-function tick(){try{
- const pulsesPerStep=mode===4?6:12;
- send(seq,[0xF8]);
- if(clockCount%pulsesPerStep===0){silence();current=(current+1)%(64/mode);steps.forEach((r,t)=>{if(r[current])send(seq,[0x99,notes[t],127]);});cursor();emit();}
- clockCount=(clockCount+1)%96;
- const interval=60000/bpm/24;
- due+=interval;
- if(due<performance.now()-interval)due=performance.now()+interval;
- timer=setTimeout(tick,Math.max(0,due-performance.now()));
- }catch(e){stop();if(win&&!win.isDestroyed())win.webContents.send('error-message',e.message);}}
-function play(){if(timer){stop();return;}try{clockCount=0;current=-1;due=performance.now();send(seq,[0xFA]);timer=setTimeout(tick,0);transportLed();emit();}catch(e){stop();if(win&&!win.isDestroyed())win.webContents.send('error-message',e.message);}}
-function stop(){const wasRunning=!!timer;clearTimeout(timer);timer=null;current=-1;clockCount=0;try{if(wasRunning)send(seq,[0xFC]);silence();}catch(e){console.error(e);}try{cursor();transportLed();}catch(e){console.error(e);}emit();}
-function disconnectController(){if(mo){send(mo,[0x90,0x70,0]);for(let n=0;n<64;n++)send(mo,[0x96,n,0]);for(let i=0;i<8;i++)send(mo,[0x90,100+i,0]);}for(const p of [mi,mo])if(p)p.closePort();mi=mo=null;}
-function deletePort(){stop();if(seq)seq.closePort();seq=null;portName='';emit();}
-function ports(p){return Array.from({length:p.getPortCount()},(_,i)=>p.getPortName(i));}
-ipcMain.handle('ports',()=>midi?{inputs:ports(new midi.Input()),outputs:ports(new midi.Output())}:{inputs:[],outputs:[],error:midiError});
-ipcMain.handle('connect',(_,cfg)=>{try{disconnectController();if(!midi)throw Error(midiError);if(cfg.input>=0){mi=new midi.Input();mi.openPort(cfg.input);mi.on('message',(_,m)=>{if(m[0]===0x90&&m[2]>0&&m[1]===0x70){play();return;}if(m[0]===0x90&&m[2]>0&&m[1]<64){const row=7-Math.floor(m[1]/8),h=8/mode;toggle(Math.floor(row/h),row%h*8+m[1]%8);}});}if(cfg.output>=0){mo=new midi.Output();mo.openPort(cfg.output);}render();return 'Controller connected';}catch(e){disconnectController();return e.message;}});
-ipcMain.handle('virtual-port',(_,cfg)=>{try{if(cfg.type==='delete'){deletePort();return 'Port deleted';}const name=String(cfg.name||'').trim();if(!name||name.length>30)throw Error('Enter a port name (1–30 characters)');if(seq)throw Error('Delete the current port first');if(timer)stop();if(process.platform==='win32'&&cfg.type==='existing'){if(!midi)throw Error(midiError);const p=new midi.Output(),i=ports(p).indexOf(name);if(i<0)throw Error('Existing MIDI port not found');p.openPort(i);seq=p;}else if(process.platform==='win32'){seq=require('./virtual-midi').createWindowsPort(name);}else{if(!midi)throw Error(midiError);const p=new midi.Output();p.openVirtualPort(name);seq=p;}portName=name;emit();return 'MIDI output: '+name;}catch(e){return e.message;}});
-ipcMain.handle('pattern',async(_,a)=>{try{if(a.type==='save'){const name=String(a.name||'').trim();if(!name)throw Error('Enter a pattern name');const r=await dialog.showSaveDialog(win,{defaultPath:name.replace(/[\\/:*?"<>|]/g,'_')+'.json',filters:[{name:'Sequencer pattern',extensions:['json']}]});if(r.canceled)return 'Cancelled';fs.writeFileSync(r.filePath,JSON.stringify({version:1,name,bpm,mode,colors,steps},null,2));return 'Saved: '+name;}const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'Sequencer pattern',extensions:['json']}]});if(r.canceled)return 'Cancelled';const p=JSON.parse(fs.readFileSync(r.filePaths[0],'utf8'));if(![4,8].includes(p.mode)||!Number.isFinite(p.bpm)||p.bpm<30||p.bpm>300||!Array.isArray(p.steps)||p.steps.length!==p.mode||!p.steps.every(r=>Array.isArray(r)&&r.length===64/p.mode&&r.every(v=>typeof v==='boolean'))||!Array.isArray(p.colors)||p.colors.length!==8||!p.colors.every(c=>palette.some(x=>x.id===c)))throw Error('Invalid pattern');stop();mode=p.mode;bpm=p.bpm;steps=p.steps;colors=p.colors;render();emit();return 'Loaded: '+p.name;}catch(e){return e.message;}});
-ipcMain.handle('action',(_,a)=>{switch(a.type){case 'pad':toggle(a.t,a.s);break;case 'play':play();break;case 'bpm':if(Number.isFinite(a.value))bpm=Math.max(30,Math.min(300,Math.round(a.value)));break;case 'mode':if([4,8].includes(a.value)&&mode!==a.value){stop();mode=a.value;steps=makeSteps();render();}break;case 'color':if(Number.isInteger(a.t)&&a.t>=0&&a.t<mode&&palette.some(c=>c.id===a.value)){colors[a.t]=a.value;steps[a.t].forEach((_,s)=>paint(a.t,s));}break;case 'clear':steps=makeSteps();render();silence();break;case 'disconnect':disconnectController();break;}emit();});
-app.whenReady().then(()=>{win=new BrowserWindow({width:760,height:800,minWidth:480,minHeight:560,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false}});win.webContents.on('did-finish-load',emit);win.loadFile('index.html');});app.on('window-all-closed',()=>{deletePort();disconnectController();app.quit();});
+const engine = require("./build/Release/engine.node");
+
+console.log(engine.hello());
+
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const path = require("path"),
+	fs = require("fs");
+
+let midi, midiError;
+
+try {
+	midi = require("@julusian/midi");
+} catch (e) {
+	midiError = e.message;
+}
+
+let win,
+	mi,
+	mo,
+	linkTimer,
+	current = -1,
+	running = false,
+	bpm = 120,
+	mode = 4,
+	portName = "";
+
+const notes = [36, 38, 42, 46, 39, 45, 37, 56];
+
+const palette = [
+	{ id: 5, hex: "#ff3030" },
+	{ id: 9, hex: "#ff8b30" },
+	{ id: 13, hex: "#ffe030" },
+	{ id: 21, hex: "#35e050" },
+	{ id: 37, hex: "#30dfdf" },
+	{ id: 45, hex: "#3070ff" },
+	{ id: 53, hex: "#a050ff" },
+	{ id: 57, hex: "#ff50b0" },
+];
+
+let colors = notes.map((_, i) => palette[i].id),
+	steps = makeSteps();
+
+function makeSteps() {
+	return Array.from({ length: mode }, () => Array(64 / mode).fill(false));
+}
+
+function syncPattern() {
+	engine.setPattern(mode, steps);
+}
+
+function emit() {
+	if (win && !win.isDestroyed()) {
+		win.webContents.send("state", {
+			steps,
+			current,
+			running,
+			bpm,
+			mode,
+			colors,
+			palette,
+			portName,
+			version: app.getVersion(),
+		});
+	}
+}
+
+// Native engine
+
+function setBpm(value) {
+	if (!Number.isFinite(value)) return;
+
+	const nextBpm = Math.max(30, Math.min(300, value));
+
+	engine.setBpm(nextBpm);
+
+	bpm = nextBpm;
+
+	emit();
+}
+
+function initLink() {
+	engine.enableLink(true);
+
+	syncPattern();
+
+	engine.startEngine();
+
+	bpm = engine.getBpm();
+
+	linkTimer = setInterval(() => {
+		const nextBpm = engine.getBpm();
+		const nextRunning = engine.isPlaying();
+		const nextCurrent = engine.getCurrentStep();
+
+		let changed = false;
+
+		if (Math.abs(nextBpm - bpm) > 0.001) {
+			bpm = nextBpm;
+			changed = true;
+		}
+
+		if (nextRunning !== running) {
+			running = nextRunning;
+
+			transportLed();
+
+			changed = true;
+		}
+
+		if (nextCurrent !== current) {
+			current = nextCurrent;
+
+			cursor();
+
+			changed = true;
+		}
+
+		if (changed) emit();
+	}, 16);
+
+	console.log("Native engine started");
+}
+
+function shutdownLink() {
+	clearInterval(linkTimer);
+
+	linkTimer = null;
+
+	engine.shutdown();
+}
+
+function play() {
+	engine.setPlaying(!engine.isPlaying());
+}
+
+function stop() {
+	if (engine.isPlaying()) {
+		engine.setPlaying(false);
+	}
+
+	engine.silence();
+
+	running = false;
+	current = -1;
+
+	cursor();
+	transportLed();
+	emit();
+}
+
+// APC Mini MIDI
+
+function send(port, msg) {
+	if (port) port.sendMessage(msg);
+}
+
+function silence() {
+	engine.silence();
+}
+
+function pad(t, s) {
+	return (7 - (t * (8 / mode) + Math.floor(s / 8))) * 8 + (s % 8);
+}
+
+function paint(t, s) {
+	send(mo, [0x96, pad(t, s), steps[t][s] ? colors[t] : 0]);
+}
+
+function render() {
+	steps.forEach((r, t) => r.forEach((_, s) => paint(t, s)));
+
+	cursor();
+	transportLed();
+}
+
+function cursor() {
+	for (let i = 0; i < 8; i++) {
+		send(mo, [0x90, 100 + i, current >= 0 && current % 8 === i ? 127 : 0]);
+	}
+}
+
+function transportLed() {
+	send(mo, [0x90, 0x70, running ? 1 : 0]);
+}
+
+function toggle(t, s) {
+	if (!Number.isInteger(t) || !Number.isInteger(s) || !steps[t] || s < 0 || s >= steps[t].length) return;
+
+	steps[t][s] = !steps[t][s];
+
+	syncPattern();
+
+	paint(t, s);
+	emit();
+}
+
+function disconnectController() {
+	if (mo) {
+		send(mo, [0x90, 0x70, 0]);
+
+		for (let n = 0; n < 64; n++) {
+			send(mo, [0x96, n, 0]);
+		}
+
+		for (let i = 0; i < 8; i++) {
+			send(mo, [0x90, 100 + i, 0]);
+		}
+	}
+
+	for (const p of [mi, mo]) {
+		if (p) p.closePort();
+	}
+
+	mi = mo = null;
+}
+
+function deletePort() {
+	stop();
+
+	engine.closeMidiPort();
+
+	portName = "";
+
+	emit();
+}
+
+function ports(p) {
+	return Array.from({ length: p.getPortCount() }, (_, i) => p.getPortName(i));
+}
+
+ipcMain.handle("ports", () =>
+	midi
+		? {
+				inputs: ports(new midi.Input()),
+				outputs: ports(new midi.Output()),
+			}
+		: {
+				inputs: [],
+				outputs: [],
+				error: midiError,
+			},
+);
+
+ipcMain.handle("connect", (_, cfg) => {
+	try {
+		disconnectController();
+
+		if (!midi) throw Error(midiError);
+
+		if (cfg.input >= 0) {
+			mi = new midi.Input();
+
+			mi.openPort(cfg.input);
+
+			mi.on("message", (_, m) => {
+				if (m[0] === 0x90 && m[2] > 0 && m[1] === 0x70) {
+					play();
+
+					return;
+				}
+
+				if (m[0] === 0x90 && m[2] > 0 && m[1] < 64) {
+					const row = 7 - Math.floor(m[1] / 8),
+						h = 8 / mode;
+
+					toggle(Math.floor(row / h), (row % h) * 8 + (m[1] % 8));
+				}
+			});
+		}
+
+		if (cfg.output >= 0) {
+			mo = new midi.Output();
+
+			mo.openPort(cfg.output);
+		}
+
+		render();
+
+		return "Controller connected";
+	} catch (e) {
+		disconnectController();
+
+		return e.message;
+	}
+});
+
+ipcMain.handle("virtual-port", (_, cfg) => {
+	try {
+		if (cfg.type === "delete") {
+			deletePort();
+
+			return "Port deleted";
+		}
+
+		const name = String(cfg.name || "").trim();
+
+		if (!name || name.length > 30) {
+			throw Error("Enter a port name (1–30 characters)");
+		}
+
+		if (portName) {
+			throw Error("Delete the current port first");
+		}
+
+		if (engine.isPlaying()) stop();
+
+		engine.openMidiPort(name, cfg.type === "existing");
+
+		portName = name;
+
+		emit();
+
+		return "MIDI output: " + name;
+	} catch (e) {
+		return e.message;
+	}
+});
+
+ipcMain.handle("pattern", async (_, a) => {
+	try {
+		if (a.type === "save") {
+			const name = String(a.name || "").trim();
+
+			if (!name) {
+				throw Error("Enter a pattern name");
+			}
+
+			const r = await dialog.showSaveDialog(win, {
+				defaultPath: name.replace(/[\\/:*?"<>|]/g, "_") + ".json",
+				filters: [
+					{
+						name: "Sequencer pattern",
+						extensions: ["json"],
+					},
+				],
+			});
+
+			if (r.canceled) return "Cancelled";
+
+			fs.writeFileSync(
+				r.filePath,
+				JSON.stringify(
+					{
+						version: 1,
+						name,
+						bpm,
+						mode,
+						colors,
+						steps,
+					},
+					null,
+					2,
+				),
+			);
+
+			return "Saved: " + name;
+		}
+
+		const r = await dialog.showOpenDialog(win, {
+			properties: ["openFile"],
+			filters: [
+				{
+					name: "Sequencer pattern",
+					extensions: ["json"],
+				},
+			],
+		});
+
+		if (r.canceled) return "Cancelled";
+
+		const p = JSON.parse(fs.readFileSync(r.filePaths[0], "utf8"));
+
+		if (
+			![4, 8].includes(p.mode) ||
+			!Number.isFinite(p.bpm) ||
+			p.bpm < 30 ||
+			p.bpm > 300 ||
+			!Array.isArray(p.steps) ||
+			p.steps.length !== p.mode ||
+			!p.steps.every((r) => Array.isArray(r) && r.length === 64 / p.mode && r.every((v) => typeof v === "boolean")) ||
+			!Array.isArray(p.colors) ||
+			p.colors.length !== 8 ||
+			!p.colors.every((c) => palette.some((x) => x.id === c))
+		) {
+			throw Error("Invalid pattern");
+		}
+
+		stop();
+
+		mode = p.mode;
+		steps = p.steps;
+		colors = p.colors;
+
+		syncPattern();
+
+		setBpm(p.bpm);
+
+		render();
+		emit();
+
+		return "Loaded: " + p.name;
+	} catch (e) {
+		return e.message;
+	}
+});
+
+ipcMain.handle("action", (_, a) => {
+	switch (a.type) {
+		case "pad":
+			toggle(a.t, a.s);
+			break;
+
+		case "play":
+			play();
+			break;
+
+		case "bpm":
+			if (Number.isFinite(a.value)) {
+				setBpm(a.value);
+			}
+			break;
+
+		case "mode":
+			if ([4, 8].includes(a.value) && mode !== a.value) {
+				stop();
+
+				mode = a.value;
+				steps = makeSteps();
+
+				syncPattern();
+
+				render();
+			}
+			break;
+
+		case "color":
+			if (Number.isInteger(a.t) && a.t >= 0 && a.t < mode && palette.some((c) => c.id === a.value)) {
+				colors[a.t] = a.value;
+
+				steps[a.t].forEach((_, s) => paint(a.t, s));
+			}
+			break;
+
+		case "clear":
+			steps = makeSteps();
+
+			syncPattern();
+
+			render();
+			silence();
+			break;
+
+		case "disconnect":
+			disconnectController();
+			break;
+	}
+
+	emit();
+});
+
+app.whenReady().then(() => {
+	initLink();
+
+	win = new BrowserWindow({
+		width: 760,
+		height: 800,
+		minWidth: 480,
+		minHeight: 560,
+		webPreferences: {
+			preload: path.join(__dirname, "preload.js"),
+			contextIsolation: true,
+			nodeIntegration: false,
+		},
+	});
+
+	win.webContents.on("did-finish-load", emit);
+
+	win.loadFile("index.html");
+});
+
+app.on("window-all-closed", () => {
+	shutdownLink();
+	disconnectController();
+
+	app.quit();
+});

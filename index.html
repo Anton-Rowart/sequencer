@@ -1,3 +1,279 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Sequencer</title><style>
-*{box-sizing:border-box}body{margin:0;background:#171819;color:#ddd;font:14px system-ui;padding:24px}main{max-width:760px;margin:auto}header{display:flex;align-items:center;gap:12px;margin-bottom:22px}button,select{background:#292b2d;color:#ddd;border:1px solid #424446;border-radius:5px;padding:10px;font:inherit}button{cursor:pointer}button:hover{border-color:#999}#settings{margin-left:auto;font-size:23px;padding:4px 12px}.display{position:relative;background:#210b0b;border:1px solid #4c2525;border-radius:5px;padding:5px 10px 4px;width:130px;cursor:ns-resize;touch-action:none}.display svg{width:100%;height:48px;display:block}.display small{display:block;color:#b65c58;font-size:9px;letter-spacing:2px}.display input{position:absolute;inset:4px 8px 16px;width:calc(100% - 16px);background:#210b0b;color:#ff4545;border:0;font: bold 36px monospace;text-align:center;outline:none}.display input[hidden]{display:none}#grid,#leds{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px}.pad{height:clamp(30px,6.8vh,65px);padding:0;background:#343638;border:1px solid #4b4d50;border-radius:5px;box-shadow:inset 0 -3px #252729}.pad:nth-child(16n+9),.pad:nth-child(16n+10),.pad:nth-child(16n+11),.pad:nth-child(16n+12),.pad:nth-child(16n+13),.pad:nth-child(16n+14),.pad:nth-child(16n+15),.pad:nth-child(16n+16){margin-bottom:5px}.pad.on{background:#df423c;border-color:#ff6961;box-shadow:inset 0 -3px #a92d29}#leds{margin-top:12px}.led{height:13px;background:#343a35;border:1px solid #484f49;border-radius:2px}.led.on{background:#8df1a0;border-color:#aaffb8;box-shadow:0 0 8px #70df8866}dialog{background:#222426;color:#ddd;border:1px solid #555;border-radius:10px;width:min(440px,90vw);padding:22px}dialog::backdrop{background:#0009}dialog header{margin-bottom:16px}dialog label{display:block;color:#aaa;margin:12px 0 5px}dialog select{width:100%}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}#status{color:#aaa;font-size:12px;overflow-wrap:anywhere}#close{margin-left:auto}button:focus-visible,.display:focus-visible{outline:2px solid #ff6961;outline-offset:2px}
-#grid{display:flex;flex-direction:column;gap:9px}.track{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px;position:relative}.track .pad{margin:0!important;height:clamp(28px,5.7vh,58px)}.track .pad.on{background:var(--track-color);border-color:var(--track-color);box-shadow:inset 0 -3px #0004}.track-color{position:absolute;left:-23px;top:0;bottom:0;width:16px;padding:0;border:0;border-radius:3px;background:var(--track-color)}#grid,#leds{margin-left:24px}header{flex-wrap:wrap}input{background:#18191a;color:#ddd;border:1px solid #555;padding:8px;border-radius:4px}#patternStatus{color:#aaa;font-size:12px}.swatches{display:flex;gap:8px;flex-wrap:wrap}.swatches button{width:38px;height:38px}#portName{width:100%}.led.on{background:#e34a42;border-color:#ff6961;box-shadow:none}</style></head><body><main><header><div class="display" id="tempo" tabindex="0" role="button" aria-label="BPM: click to edit or drag vertically"><svg id="digits" viewBox="0 0 105 48" aria-hidden="true"></svg><input id="bpm" type="text" inputmode="numeric" value="120" hidden aria-label="BPM"><small>BPM</small></div><button id="play">START</button><button id="clear">CLEAR</button><select id="mode" aria-label="Track mode"><option value="4">4 × 16</option><option value="8">8 × 8</option></select><button id="save">Save</button><button id="load">Load</button><button id="settings" aria-label="Settings">⚙</button></header><div id="grid"></div><div id="leds"></div><p id="patternStatus"></p></main><dialog id="ports"><header><strong>MIDI Settings</strong><button id="close">✕</button></header><label for="ins">Controller input</label><select id="ins"></select><label for="outs">Controller output</label><select id="outs"></select><div class="actions"><button id="connect">Connect</button><button id="refresh">↻ Refresh</button><button id="disconnect">Disconnect</button></div><label for="portName">Virtual MIDI output</label><input id="portName" value="Sequencer Out" maxlength="30"><div class="actions"><button id="createPort">Create port</button><button id="deletePort">Delete port</button><button id="existingPort">Use existing port (Windows)</button></div><p id="status">Preview mode · MIDI disconnected</p></dialog><dialog id="colorDialog"><header><strong>Track color</strong><button id="colorClose">✕</button></header><div class="swatches" id="swatches"></div></dialog><dialog id="saveDialog"><header><strong>Save pattern</strong></header><label for="patternName">Pattern name</label><input id="patternName" maxlength="100"><div class="actions"><button id="saveConfirm">Save</button><button id="saveCancel">Cancel</button></div></dialog><script src="renderer.js"></script></body></html>
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<title>Sequencer</title>
+		<style>
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				background: #171819;
+				color: #ddd;
+				font: 14px system-ui;
+				padding: 24px;
+			}
+			main {
+				max-width: 760px;
+				margin: auto;
+			}
+			header {
+				display: flex;
+				align-items: center;
+				gap: 12px;
+				margin-bottom: 22px;
+			}
+			button,
+			select {
+				background: #292b2d;
+				color: #ddd;
+				border: 1px solid #424446;
+				border-radius: 5px;
+				padding: 10px;
+				font: inherit;
+			}
+			button {
+				cursor: pointer;
+			}
+			button:hover {
+				border-color: #999;
+			}
+			#settings {
+				margin-left: auto;
+				font-size: 23px;
+				padding: 4px 12px;
+			}
+			.display {
+				position: relative;
+				background: #210b0b;
+				border: 1px solid #4c2525;
+				border-radius: 5px;
+				padding: 5px 10px 4px;
+				width: 130px;
+				cursor: ns-resize;
+				touch-action: none;
+			}
+			.display svg {
+				width: 100%;
+				height: 48px;
+				display: block;
+			}
+			.display small {
+				display: block;
+				color: #b65c58;
+				font-size: 9px;
+				letter-spacing: 2px;
+			}
+			.display input {
+				position: absolute;
+				inset: 4px 8px 16px;
+				width: calc(100% - 16px);
+				background: #210b0b;
+				color: #ff4545;
+				border: 0;
+				font: bold 36px monospace;
+				text-align: center;
+				outline: none;
+			}
+			.display input[hidden] {
+				display: none;
+			}
+			#grid,
+			#leds {
+				display: grid;
+				grid-template-columns: repeat(8, minmax(0, 1fr));
+				gap: 7px;
+			}
+			.pad {
+				height: clamp(30px, 6.8vh, 65px);
+				padding: 0;
+				background: #343638;
+				border: 1px solid #4b4d50;
+				border-radius: 5px;
+				box-shadow: inset 0 -3px #252729;
+			}
+			.pad:nth-child(16n + 9),
+			.pad:nth-child(16n + 10),
+			.pad:nth-child(16n + 11),
+			.pad:nth-child(16n + 12),
+			.pad:nth-child(16n + 13),
+			.pad:nth-child(16n + 14),
+			.pad:nth-child(16n + 15),
+			.pad:nth-child(16n + 16) {
+				margin-bottom: 5px;
+			}
+			.pad.on {
+				background: #df423c;
+				border-color: #ff6961;
+				box-shadow: inset 0 -3px #a92d29;
+			}
+			#leds {
+				margin-top: 12px;
+			}
+			.led {
+				height: 13px;
+				background: #343a35;
+				border: 1px solid #484f49;
+				border-radius: 2px;
+			}
+			.led.on {
+				background: #8df1a0;
+				border-color: #aaffb8;
+				box-shadow: 0 0 8px #70df8866;
+			}
+			dialog {
+				background: #222426;
+				color: #ddd;
+				border: 1px solid #555;
+				border-radius: 10px;
+				width: min(440px, 90vw);
+				padding: 22px;
+			}
+			dialog::backdrop {
+				background: #0009;
+			}
+			dialog header {
+				margin-bottom: 16px;
+			}
+			dialog label {
+				display: block;
+				color: #aaa;
+				margin: 12px 0 5px;
+			}
+			dialog select {
+				width: 100%;
+			}
+			.actions {
+				display: flex;
+				gap: 8px;
+				flex-wrap: wrap;
+				margin-top: 18px;
+			}
+			#status {
+				color: #aaa;
+				font-size: 12px;
+				overflow-wrap: anywhere;
+			}
+			#close {
+				margin-left: auto;
+			}
+			button:focus-visible,
+			.display:focus-visible {
+				outline: 2px solid #ff6961;
+				outline-offset: 2px;
+			}
+			#grid {
+				display: flex;
+				flex-direction: column;
+				gap: 9px;
+			}
+			.track {
+				display: grid;
+				grid-template-columns: repeat(8, minmax(0, 1fr));
+				gap: 7px;
+				position: relative;
+			}
+			.track .pad {
+				margin: 0 !important;
+				height: clamp(28px, 5.7vh, 58px);
+			}
+			.track .pad.on {
+				background: var(--track-color);
+				border-color: var(--track-color);
+				box-shadow: inset 0 -3px #0004;
+			}
+			.track-color {
+				position: absolute;
+				left: -23px;
+				top: 0;
+				bottom: 0;
+				width: 16px;
+				padding: 0;
+				border: 0;
+				border-radius: 3px;
+				background: var(--track-color);
+			}
+			#grid,
+			#leds {
+				margin-left: 24px;
+			}
+			header {
+				flex-wrap: wrap;
+			}
+			input {
+				background: #18191a;
+				color: #ddd;
+				border: 1px solid #555;
+				padding: 8px;
+				border-radius: 4px;
+			}
+			#patternStatus {
+				color: #aaa;
+				font-size: 12px;
+			}
+			.swatches {
+				display: flex;
+				gap: 8px;
+				flex-wrap: wrap;
+			}
+			.swatches button {
+				width: 38px;
+				height: 38px;
+			}
+			#portName {
+				width: 100%;
+			}
+			.led.on {
+				background: #e34a42;
+				border-color: #ff6961;
+				box-shadow: none;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<header>
+				<div class="display" id="tempo" tabindex="0" role="button" aria-label="BPM: click to edit or drag vertically">
+					<svg id="digits" viewBox="0 0 105 48" aria-hidden="true"></svg
+					><input id="bpm" type="text" inputmode="numeric" value="120" hidden aria-label="BPM" /><small>BPM</small>
+				</div>
+				<button id="play">START</button><button id="clear">CLEAR</button
+				><select id="mode" aria-label="Track mode">
+					<option value="4">4 × 16</option>
+					<option value="8">8 × 8</option></select
+				><button id="save">Save</button><button id="load">Load</button><button id="settings" aria-label="Settings">⚙</button>
+			</header>
+			<div id="grid"></div>
+			<div id="leds"></div>
+			<p id="patternStatus"></p>
+		</main>
+		<dialog id="ports">
+			<header><strong>MIDI Settings</strong><button id="close">✕</button></header>
+			<label for="ins">Controller input</label
+			><select id="ins"></select
+			><label for="outs">Controller output</label
+			><select id="outs"></select>
+			<div class="actions">
+				<button id="connect">Connect</button><button id="refresh">↻ Refresh</button><button id="disconnect">Disconnect</button>
+			</div>
+			<label for="portName">Virtual MIDI output</label><input id="portName" value="Sequencer Out" maxlength="30" />
+			<div class="actions">
+				<button id="createPort">Create port</button><button id="deletePort">Delete port</button
+				><button id="existingPort">Use existing port (Windows)</button>
+			</div>
+			<p id="status">Preview mode · MIDI disconnected</p>
+			<span id="version"></span>
+		</dialog>
+		<dialog id="colorDialog">
+			<header><strong>Track color</strong><button id="colorClose">✕</button></header>
+			<div class="swatches" id="swatches"></div>
+		</dialog>
+		<dialog id="saveDialog">
+			<header><strong>Save pattern</strong></header>
+			<label for="patternName">Pattern name</label><input id="patternName" maxlength="100" />
+			<div class="actions"><button id="saveConfirm">Save</button><button id="saveCancel">Cancel</button></div>
+		</dialog>
+		<script src="renderer.js"></script>
+	</body>
+</html>
