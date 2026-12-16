@@ -10,12 +10,23 @@
 #include <thread>
 #include <vector>
 #include <string>
+#include <cstdlib>
+#include <stdexcept>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-static ableton::Link abletonLink(120.0);
+static std::unique_ptr<ableton::Link> linkInstance;
+
+static ableton::Link& getLink() {
+    if (!linkInstance) {
+        linkInstance = std::make_unique<ableton::Link>(120.0);
+    }
+
+    return *linkInstance;
+}
 
 static std::atomic<bool> active{false};
 static std::atomic<int> currentStep{-1};
@@ -118,6 +129,8 @@ static void closeMidi() {
 // Native playback thread
 
 static void playbackLoop() {
+    auto& abletonLink = *linkInstance;
+
     long long lastAbsoluteStep = 0;
 
     bool initialized = false;
@@ -218,8 +231,13 @@ static void shutdownEngine() {
         } catch (...) {}
     }
 
-    abletonLink.enableStartStopSync(false);
-    abletonLink.enable(false);
+    if (linkInstance) {
+        linkInstance->enableStartStopSync(false);
+        linkInstance->enable(false);
+        linkInstance.reset();
+    }
+
+    currentStep.store(-1);
 }
 
 // Link API
@@ -234,8 +252,19 @@ Napi::String Hello(const Napi::CallbackInfo& info) {
 Napi::Value EnableLink(const Napi::CallbackInfo& info) {
     bool enabled = info[0].As<Napi::Boolean>().Value();
 
-    abletonLink.enable(enabled);
-    abletonLink.enableStartStopSync(enabled);
+    try {
+        auto& abletonLink = getLink();
+
+        abletonLink.enable(enabled);
+        abletonLink.enableStartStopSync(enabled);
+
+    } catch (const std::exception& e) {
+        Napi::Error::New(info.Env(), e.what())
+            .ThrowAsJavaScriptException();
+    } catch (...) {
+        Napi::Error::New(info.Env(), "Link initialization failed")
+            .ThrowAsJavaScriptException();
+    }
 
     return info.Env().Undefined();
 }
@@ -250,6 +279,8 @@ Napi::Value SetBpm(const Napi::CallbackInfo& info) {
         return info.Env().Undefined();
     }
 
+    auto& abletonLink = getLink();
+
     auto state = abletonLink.captureAppSessionState();
 
     state.setTempo(
@@ -263,6 +294,8 @@ Napi::Value SetBpm(const Napi::CallbackInfo& info) {
 }
 
 Napi::Number GetBpm(const Napi::CallbackInfo& info) {
+    auto& abletonLink = getLink();
+
     auto state = abletonLink.captureAppSessionState();
 
     return Napi::Number::New(
@@ -272,6 +305,8 @@ Napi::Number GetBpm(const Napi::CallbackInfo& info) {
 }
 
 Napi::Number GetPeers(const Napi::CallbackInfo& info) {
+    auto& abletonLink = getLink();
+
     return Napi::Number::New(
         info.Env(),
         abletonLink.numPeers()
@@ -280,6 +315,8 @@ Napi::Number GetPeers(const Napi::CallbackInfo& info) {
 
 Napi::Value SetPlaying(const Napi::CallbackInfo& info) {
     bool playing = info[0].As<Napi::Boolean>().Value();
+
+    auto& abletonLink = getLink();
 
     auto state = abletonLink.captureAppSessionState();
     auto now = abletonLink.clock().micros();
@@ -296,6 +333,8 @@ Napi::Value SetPlaying(const Napi::CallbackInfo& info) {
 }
 
 Napi::Boolean IsPlaying(const Napi::CallbackInfo& info) {
+    auto& abletonLink = getLink();
+
     auto state = abletonLink.captureAppSessionState();
 
     return Napi::Boolean::New(
@@ -305,6 +344,8 @@ Napi::Boolean IsPlaying(const Napi::CallbackInfo& info) {
 }
 
 Napi::Number GetBeat(const Napi::CallbackInfo& info) {
+    auto& abletonLink = getLink();
+
     auto state = abletonLink.captureAppSessionState();
 
     return Napi::Number::New(
@@ -317,6 +358,8 @@ Napi::Number GetBeat(const Napi::CallbackInfo& info) {
 }
 
 Napi::Number GetPhase(const Napi::CallbackInfo& info) {
+    auto& abletonLink = getLink();
+
     auto state = abletonLink.captureAppSessionState();
 
     return Napi::Number::New(
@@ -331,8 +374,25 @@ Napi::Number GetPhase(const Napi::CallbackInfo& info) {
 // Playback API
 
 Napi::Value StartEngine(const Napi::CallbackInfo& info) {
-    if (!active.exchange(true)) {
-        playbackThread = std::thread(playbackLoop);
+    try {
+        getLink();
+
+        if (!active.exchange(true)) {
+            try {
+                playbackThread = std::thread(playbackLoop);
+            } catch (...) {
+                active.store(false);
+                throw;
+            }
+        }
+
+    } catch (const std::exception& e) {
+        Napi::Error::New(info.Env(), e.what())
+            .ThrowAsJavaScriptException();
+
+    } catch (...) {
+        Napi::Error::New(info.Env(), "Engine startup failed")
+            .ThrowAsJavaScriptException();
     }
 
     return info.Env().Undefined();
