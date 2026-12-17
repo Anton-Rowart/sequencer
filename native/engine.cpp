@@ -2,6 +2,7 @@
 #include <ableton/Link.hpp>
 #include <RtMidi.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -37,7 +38,7 @@ static std::mutex engineMutex;
 
 struct Track {
     unsigned char note;
-    std::vector<bool> steps;
+    std::vector<unsigned char> steps;
 };
 
 static int stepsPerBar = 16;
@@ -169,11 +170,17 @@ static void playbackLoop() {
                         );
 
                         silence();
+                        std::array<unsigned char, 128> velocities{};
                         for (const auto& track : tracks) {
-                            if (track.steps[step % track.steps.size()] && !soundingNotes[track.note]) {
-                                soundingNotes[track.note] = true;
-                                sendMidi(0x99, track.note, 127);
-                            }
+                            const auto velocity = track.steps[step % track.steps.size()];
+                            auto& noteVelocity = velocities[track.note];
+                            noteVelocity = std::max(velocity, noteVelocity);
+                        }
+
+                        for (size_t note = 0; note < velocities.size(); ++note) {
+                            if (velocities[note] == 0) continue;
+                            soundingNotes[note] = true;
+                            sendMidi(0x99, static_cast<unsigned char>(note), velocities[note]);
                         }
 
                         lastAbsoluteStep = absoluteStep;
@@ -436,8 +443,16 @@ Napi::Value SetPattern(const Napi::CallbackInfo& info) {
         nextTrack.steps.reserve(length);
         for (uint32_t step = 0; step < length; ++step) {
             const auto value = row.Get(step);
-            if (!value.IsBoolean()) return invalidPattern();
-            nextTrack.steps.push_back(value.As<Napi::Boolean>().Value());
+            if (value.IsBoolean()) {
+                nextTrack.steps.push_back(value.As<Napi::Boolean>().Value() ? 127 : 0);
+                continue;
+            }
+            if (!value.IsNumber()) return invalidPattern();
+            const double velocity = value.As<Napi::Number>().DoubleValue();
+            if (!(velocity >= 0 && velocity <= 127 && std::floor(velocity) == velocity)) {
+                return invalidPattern();
+            }
+            nextTrack.steps.push_back(static_cast<unsigned char>(velocity));
         }
         nextTracks.push_back(std::move(nextTrack));
     }

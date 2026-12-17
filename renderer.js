@@ -4,6 +4,7 @@ const gridSize = 8;
 const noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 let state;
 let tabButtons = [];
+let velocityTrack = null;
 
 function button(text, label) {
 	const element = document.createElement("button");
@@ -34,6 +35,35 @@ function chooseColor(t) {
 	$("colorDialog").showModal();
 }
 
+function editTrackVelocity(t) {
+	velocityTrack = t;
+	$("trackVelocityTitle").textContent = `Track ${t + 1} velocity`;
+	$("trackVelocityValue").value = state.tracks[t].velocity;
+	$("trackVelocityDialog").showModal();
+	$("trackVelocityValue").select();
+}
+
+$("trackVelocityForm").onsubmit = (event) => {
+	event.preventDefault();
+	action("track-velocity", { t: velocityTrack, value: $("trackVelocityValue").valueAsNumber });
+	$("trackVelocityDialog").close();
+};
+$("trackVelocityCancel").onclick = () => $("trackVelocityDialog").close();
+
+function renderHeldVelocity() {
+	const held = state.stepVelocity;
+	$("stepVelocityPopup").hidden = !held;
+	if (!held) return;
+	$("stepVelocityTitle").textContent = `Track ${held.t + 1} · Step ${held.step + 1}`;
+	$("stepVelocityValue").value = held.velocity;
+	$("stepVelocityNumber").value = held.velocity;
+}
+
+$("stepVelocityValue").oninput = () => {
+	const held = state.stepVelocity;
+	if (held) action("held-velocity", { t: held.t, s: held.step, value: $("stepVelocityValue").valueAsNumber });
+};
+
 function buildRow(index) {
 	const row = document.createElement("div");
 	row.className = "track empty";
@@ -59,6 +89,8 @@ function buildRow(index) {
 		new Option(`${noteNames[n % 12]}${Math.floor(n / 12) - 1} · ${n}`, n),
 	));
 	note.onchange = () => action("track-note", { t: state.rows[index].t, value: Number(note.value) });
+	const velocity = button("");
+	velocity.onclick = () => editTrackVelocity(state.rows[index].t);
 	const remove = button("×");
 	remove.className = "remove-track";
 	remove.onclick = () => {
@@ -67,7 +99,7 @@ function buildRow(index) {
 			action("remove-track", { t });
 		}
 	};
-	controls.append(title, color, length, note, remove);
+	controls.append(title, color, length, note, velocity, remove);
 	const range = document.createElement("span");
 	range.className = "step-range";
 	const sidebar = document.createElement("div");
@@ -85,7 +117,7 @@ function buildRow(index) {
 	});
 	row.append(sidebar, ...pads);
 	$("grid").append(row);
-	return { row, title, color, length, note, remove, range, pads };
+	return { row, title, color, length, note, velocity, remove, range, pads };
 }
 
 const rows = Array.from({ length: gridSize }, (_, i) => buildRow(i));
@@ -120,7 +152,7 @@ function renderPages() {
 function renderTracks() {
 	const freeRows = gridSize - state.rows.length;
 	$("addTrack").disabled = freeRows === 0;
-	for (const [index, { row, title, color, length, note, remove, range, pads }] of rows.entries()) {
+	for (const [index, { row, title, color, length, note, velocity, remove, range, pads }] of rows.entries()) {
 		const lane = state.rows[index];
 		row.classList.toggle("empty", !lane);
 		row.classList.toggle("continuation", Boolean(lane?.offset));
@@ -128,6 +160,8 @@ function renderTracks() {
 			for (const pad of pads) {
 				pad.disabled = true;
 				pad.classList.remove("on", "preview", "cursor");
+				pad.textContent = "";
+				pad.removeAttribute("title");
 				pad.removeAttribute("aria-label");
 				pad.removeAttribute("aria-pressed");
 			}
@@ -151,13 +185,22 @@ function renderTracks() {
 			}
 			length.value = track.steps.length;
 			note.value = track.note;
+			velocity.textContent = `Vel ${track.velocity}`;
+			velocity.setAttribute("aria-label", `${trackLabel} velocity, ${track.velocity}`);
 		} else {
 			range.textContent = `${offset + 1}–${offset + gridSize}`;
 		}
 		for (const [col, pad] of pads.entries()) {
 			const step = offset + col;
 			pad.disabled = false;
-			pad.setAttribute("aria-label", `${trackLabel}, step ${step + 1}`);
+			const customVelocity = track.stepVelocities[step];
+			const label = `${trackLabel}, step ${step + 1}`;
+			const description = track.steps[step]
+				? `${label}, ${customVelocity === null ? "velocity" : "custom velocity"} ${customVelocity ?? track.velocity}`
+				: label;
+			pad.textContent = customVelocity ?? "";
+			pad.setAttribute("aria-label", description);
+			pad.title = description;
 			pad.setAttribute("aria-pressed", String(track.steps[step]));
 			pad.classList.toggle("on", track.steps[step]);
 			pad.classList.toggle("preview", state.showColors);
@@ -268,6 +311,7 @@ window.api.state((next) => {
 	state = next;
 	if (pageChanged) renderPages();
 	renderTracks();
+	renderHeldVelocity();
 	$("play").textContent = state.running ? "STOP" : "START";
 	$("version").textContent = `v${state.version}`;
 });

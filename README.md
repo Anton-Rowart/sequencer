@@ -15,4 +15,6 @@ On APC mini mk2, use the controller’s Session View MIDI ports. The top right b
 3. Previous page.
 4. Next page.
 
-**Save** and **Load** use JSON files and preserve the page layout, including empty pages. Patterns saved in the older 4×16 and 8×8 layouts keep their notes, steps, colors, tempo, and original steps per bar when loaded. The native engine uses Ableton Link for tempo and transport sync. Use `npm run build:native` after updating the native source, or `npm run dist` to build the app for the current OS.
+Each track starts at MIDI velocity 127. Use its **Vel** button to set the default velocity and reset any per-step overrides. Hold a pad and move fader 1 to set that step’s velocity. The popup shows the value while you hold the pad, and releasing an adjusted pad enables the step with that velocity. The grid displays the number on steps with custom velocity.
+
+**Save** and **Load** use JSON files and preserve the page layout, including empty pages, and all velocity settings. Patterns saved in the older 4×16 and 8×8 layouts keep their notes, steps, colors, tempo, and original steps per bar when loaded. The native engine uses Ableton Link for tempo and transport sync. Use `npm run build:native` after updating the native source, or `npm run dist` to build the app for the current OS.

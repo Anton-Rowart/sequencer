@@ -80,7 +80,7 @@
 				display: none;
 			}
 			.sequencer {
-				--controls-width: 216px;
+				--controls-width: 265px;
 				--pad-gap: 6px;
 			}
 			.sequence-toolbar {
@@ -129,7 +129,7 @@
 			}
 			.track-controls {
 				display: grid;
-				grid-template-columns: 22px 22px 69px 67px 20px;
+				grid-template-columns: 22px 22px 69px 67px 48px 20px;
 				gap: 3px;
 				align-items: center;
 			}
@@ -181,6 +181,10 @@
 			.pad {
 				height: clamp(25px, 6vh, 58px);
 				padding: 0;
+				color: #171819;
+				font-size: 11px;
+				font-weight: 700;
+				font-variant-numeric: tabular-nums;
 				background: #343638;
 				border: 1px solid #4b4d50;
 				border-radius: 5px;
@@ -195,6 +199,14 @@
 				background: var(--track-color);
 				border-color: var(--track-color);
 				box-shadow: inset 0 -3px #0004;
+			}
+			.pad.on:not(:empty) {
+				color: #fff;
+				text-shadow: 0 1px 3px #000, 0 0 2px #000;
+			}
+			.pad.on.cursor:not(:empty) {
+				color: #171819;
+				text-shadow: none;
 			}
 			.pad.cursor {
 				background: #fff;
@@ -216,6 +228,40 @@
 			.led.on {
 				background: #e34a42;
 				border-color: #ff6961;
+			}
+			#stepVelocityPopup {
+				position: fixed;
+				right: 24px;
+				bottom: 24px;
+				z-index: 1;
+				width: 232px;
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) auto;
+				gap: 6px 12px;
+				align-items: center;
+				padding: 13px 16px;
+				background: #222426;
+				border: 1px solid #666;
+				border-radius: 8px;
+				box-shadow: 0 4px 20px #0009;
+			}
+			#stepVelocityPopup[hidden] {
+				display: none;
+			}
+			#stepVelocityTitle {
+				grid-column: 1 / -1;
+				font-size: 13px;
+			}
+			#stepVelocityValue {
+				grid-column: 1 / -1;
+				width: 100%;
+				margin: 0;
+				padding: 0;
+				accent-color: #ff6961;
+			}
+			#stepVelocityNumber {
+				font-variant-numeric: tabular-nums;
+				font-weight: 700;
 			}
 			dialog {
 				background: #222426;
@@ -336,6 +382,24 @@
 			</div>
 			<p id="status">Preview mode · MIDI disconnected</p>
 			<span id="version"></span>
+		</dialog>
+		<aside id="stepVelocityPopup" aria-labelledby="stepVelocityTitle" hidden>
+			<strong id="stepVelocityTitle"></strong>
+			<label for="stepVelocityValue">Velocity</label>
+			<output id="stepVelocityNumber" for="stepVelocityValue"></output>
+			<input id="stepVelocityValue" type="range" min="1" max="127" value="127" />
+		</aside>
+		<dialog id="trackVelocityDialog">
+			<form id="trackVelocityForm">
+				<header><strong id="trackVelocityTitle"></strong></header>
+				<label for="trackVelocityValue">Velocity</label>
+				<input id="trackVelocityValue" type="number" min="1" max="127" required />
+				<p>Changing this value resets custom velocities for this track.</p>
+				<div class="actions">
+					<button type="submit">Apply</button>
+					<button type="button" id="trackVelocityCancel">Cancel</button>
+				</div>
+			</form>
 		</dialog>
 		<dialog id="colorDialog">
 			<header><strong>Track color</strong><button id="colorClose">✕</button></header>
