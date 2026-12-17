@@ -149,6 +149,15 @@ function renderPages() {
 	$("nextPage").disabled = state.page >= state.pageCount - 1;
 }
 
+function disablePad(pad) {
+	pad.disabled = true;
+	pad.classList.remove("on", "preview", "cursor");
+	pad.textContent = "";
+	pad.removeAttribute("title");
+	pad.removeAttribute("aria-label");
+	pad.removeAttribute("aria-pressed");
+}
+
 function renderTracks() {
 	const freeRows = gridSize - state.rows.length;
 	$("addTrack").disabled = freeRows === 0;
@@ -157,14 +166,7 @@ function renderTracks() {
 		row.classList.toggle("empty", !lane);
 		row.classList.toggle("continuation", Boolean(lane?.offset));
 		if (!lane) {
-			for (const pad of pads) {
-				pad.disabled = true;
-				pad.classList.remove("on", "preview", "cursor");
-				pad.textContent = "";
-				pad.removeAttribute("title");
-				pad.removeAttribute("aria-label");
-				pad.removeAttribute("aria-pressed");
-			}
+			pads.forEach(disablePad);
 			continue;
 		}
 
@@ -180,18 +182,24 @@ function renderTracks() {
 			length.setAttribute("aria-label", `${trackLabel} length`);
 			note.setAttribute("aria-label", `${trackLabel} MIDI note`);
 			remove.setAttribute("aria-label", `Remove ${trackLabel.toLowerCase()}`);
+			const availableRows = Math.ceil(track.steps.length / gridSize) + freeRows;
 			for (const option of length.options) {
-				option.disabled = Number(option.value) > track.steps.length + freeRows * gridSize;
+				option.disabled = Number(option.value) > availableRows * gridSize;
 			}
 			length.value = track.steps.length;
 			note.value = track.note;
 			velocity.textContent = `Vel ${track.velocity}`;
 			velocity.setAttribute("aria-label", `${trackLabel} velocity, ${track.velocity}`);
 		} else {
-			range.textContent = `${offset + 1}–${offset + gridSize}`;
+			const end = Math.min(offset + gridSize, track.steps.length);
+			range.textContent = end === offset + 1 ? String(end) : `${offset + 1}–${end}`;
 		}
 		for (const [col, pad] of pads.entries()) {
 			const step = offset + col;
+			if (step >= track.steps.length) {
+				disablePad(pad);
+				continue;
+			}
 			pad.disabled = false;
 			const customVelocity = track.stepVelocities[step];
 			const label = `${trackLabel}, step ${step + 1}`;
@@ -209,7 +217,33 @@ function renderTracks() {
 		}
 	}
 	leds.forEach((led, col) => led.classList.toggle("on", state.current >= 0 && state.current % gridSize === col));
+	$("notePreview").setAttribute("aria-pressed", String(state.showColors));
+	$("drumPreview").setAttribute("aria-pressed", String(state.showPlayhead));
 }
+
+function bindPreview(id, mode) {
+	const control = $(id);
+	const setPressed = (pressed) => action("preview", { mode, pressed });
+	control.onpointerdown = (event) => {
+		if (event.button !== 0) return;
+		control.setPointerCapture(event.pointerId);
+		setPressed(true);
+	};
+	control.onpointerup = control.onpointercancel = control.onlostpointercapture = () => setPressed(false);
+	control.onkeydown = (event) => {
+		if (event.key !== " " && event.key !== "Enter") return;
+		event.preventDefault();
+		if (!event.repeat) setPressed(true);
+	};
+	control.onkeyup = (event) => {
+		if (event.key === " " || event.key === "Enter") setPressed(false);
+	};
+	control.onblur = () => setPressed(false);
+	window.addEventListener("blur", () => setPressed(false));
+}
+
+bindPreview("notePreview", "colors");
+bindPreview("drumPreview", "playhead");
 
 $("addPage").onclick = () => action("add-page");
 $("addTrack").onclick = () => action("add-track", { page: state.page });
@@ -304,7 +338,7 @@ window.api.state((next) => {
 	}
 	if (!state) {
 		for (const { length } of rows) {
-			length.append(...next.trackLengths.map((n) => new Option(`${n} steps`, n)));
+			length.append(...next.trackLengths.map((n) => new Option(`${n} ${n === 1 ? "step" : "steps"}`, n)));
 		}
 	}
 	const pageChanged = state?.page !== next.page || state?.pageCount !== next.pageCount;
@@ -312,7 +346,10 @@ window.api.state((next) => {
 	if (pageChanged) renderPages();
 	renderTracks();
 	renderHeldVelocity();
-	$("play").textContent = state.running ? "STOP" : "START";
+	const playLabel = state.running ? "Stop" : "Play";
+	$("play").textContent = state.running ? "■" : "▶";
+	$("play").setAttribute("aria-label", playLabel);
+	$("play").title = playLabel;
 	$("version").textContent = `v${state.version}`;
 });
 $("save").onclick = () => {

@@ -39,10 +39,30 @@
 			button:hover {
 				border-color: #999;
 			}
-			#settings {
+			.header-actions {
+				display: flex;
+				align-items: center;
+				gap: 8px;
 				margin-left: auto;
-				font-size: 23px;
-				padding: 4px 12px;
+			}
+			.header-actions button, #play {
+				width: 44px;
+				height: 44px;
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				padding: 0;
+				font-size: 19px;
+				line-height: 1;
+			}
+			.header-actions svg {
+				width: 20px;
+				height: 20px;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 1.8;
+				stroke-linecap: round;
+				stroke-linejoin: round;
 			}
 			.display {
 				position: relative;
@@ -82,6 +102,13 @@
 			.sequencer {
 				--controls-width: 265px;
 				--pad-gap: 6px;
+				--pad-height: clamp(25px, 6vh, 58px);
+				padding: 14px;
+				background: #101416;
+				border: 1px solid #384347;
+				border-top: 3px solid #638c85;
+				border-radius: 12px;
+				box-shadow: 0 6px 20px #0004, inset 0 1px #ffffff0d;
 			}
 			.sequence-toolbar {
 				display: grid;
@@ -93,13 +120,10 @@
 				display: flex;
 				gap: 6px;
 			}
-			.page-nav, #pages {
+			#pages {
 				display: flex;
 				gap: 4px;
 				align-items: center;
-			}
-			.page-nav {
-				min-width: 0;
 			}
 			#pages {
 				position: relative;
@@ -107,7 +131,7 @@
 				overflow-x: auto;
 				scrollbar-width: none;
 			}
-			.page-nav button {
+			#pages button {
 				flex-shrink: 0;
 				min-width: 26px;
 				padding: 7px 4px;
@@ -115,8 +139,37 @@
 			}
 			#pages button[aria-current="page"] {
 				color: #fff;
-				background: #59332f;
-				border-color: #b76b5f;
+				background: #233c39;
+				border-color: #62978f;
+			}
+			.controller-body {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr) 48px;
+				gap: var(--pad-gap);
+			}
+			.controller-side {
+				display: grid;
+				grid-template-rows: repeat(8, var(--pad-height));
+				gap: var(--pad-gap);
+			}
+			.controller-key {
+				padding: 0;
+				background: linear-gradient(#455055, #323b40);
+				border-color: #56636a;
+				box-shadow: inset 0 1px #ffffff16, inset 0 -2px #0004;
+				font-weight: 600;
+				font-size: 11px;
+			}
+			.controller-key[aria-pressed="true"] {
+				background: #82d6bb;
+				border-color: #a1e4d2;
+				color: #102820;
+			}
+			#drumPreview {
+				grid-row: 6;
+			}
+			#notePreview {
+				grid-row: 7;
 			}
 			#grid {
 				display: grid;
@@ -179,26 +232,26 @@
 				opacity: .5;
 			}
 			.pad {
-				height: clamp(25px, 6vh, 58px);
+				height: var(--pad-height);
 				padding: 0;
 				color: #171819;
 				font-size: 11px;
 				font-weight: 700;
 				font-variant-numeric: tabular-nums;
-				background: #343638;
-				border: 1px solid #4b4d50;
-				border-radius: 5px;
-				box-shadow: inset 0 -3px #252729;
+				background: linear-gradient(#374146, #2c3438);
+				border: 1px solid #475258;
+				border-radius: 6px;
+				box-shadow: inset 0 1px #ffffff12, inset 0 -3px #0004;
 			}
 			.pad:disabled {
-				background: #1d1f20;
-				border-color: #333537;
+				background: #1c2225;
+				border-color: #31393d;
 				box-shadow: none;
 			}
 			.pad.on, .pad.preview {
-				background: var(--track-color);
+				background: linear-gradient(145deg, color-mix(in srgb, var(--track-color), white 15%), var(--track-color));
 				border-color: var(--track-color);
-				box-shadow: inset 0 -3px #0004;
+				box-shadow: inset 0 1px #ffffff50, inset 0 -3px #0004, 0 0 9px color-mix(in srgb, var(--track-color) 28%, transparent);
 			}
 			.pad.on:not(:empty) {
 				color: #fff;
@@ -214,14 +267,41 @@
 				box-shadow: 0 0 8px #fff8;
 			}
 			.sequence-footer {
-				margin-top: 10px;
+				grid-column: 1;
+				grid-template-rows: 8px 28px;
+				align-items: stretch;
+			}
+			.led:first-child {
+				grid-column: 2;
+			}
+			#prevPage, #nextPage {
+				grid-row: 2;
+				font-size: 14px;
+			}
+			#prevPage {
+				grid-column: 8;
+			}
+			#nextPage {
+				grid-column: 9;
+			}
+			@media (max-width: 720px) {
+				.sequencer {
+					--controls-width: 223px;
+					padding: 10px;
+				}
+				.controller-body {
+					grid-template-columns: minmax(0, 1fr) 38px;
+				}
+				.track-controls {
+					grid-template-columns: 18px 17px 56px 55px 42px 18px;
+				}
 			}
 			#leds {
 				display: contents;
 			}
 			.led {
-				height: 10px;
-				background: #343638;
+				height: 8px;
+				background: #232b2f;
 				border: 1px solid #4b4d50;
 				border-radius: 2px;
 			}
@@ -343,11 +423,13 @@
 					<svg id="digits" viewBox="0 0 105 48" aria-hidden="true"></svg
 					><input id="bpm" type="text" inputmode="numeric" value="120" hidden aria-label="BPM" /><small>BPM</small>
 				</div>
-				<button id="play">START</button>
-				<button id="clear">CLEAR</button>
-				<button id="save">Save</button>
-				<button id="load">Load</button>
-				<button id="settings" aria-label="Settings">⚙</button>
+				<button id="play" aria-label="Play" title="Play">▶</button>
+				<div class="header-actions">
+					<button id="clear" aria-label="Clear pattern" title="Clear pattern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"/></svg></button>
+					<button id="save" aria-label="Save pattern" title="Save pattern">💾</button>
+					<button id="load" aria-label="Load pattern" title="Load pattern">📂</button>
+					<button id="settings" aria-label="Settings" title="Settings">⚙</button>
+				</div>
 			</header>
 			<section class="sequencer" aria-label="Track sequencer">
 				<div class="sequence-toolbar">
@@ -355,14 +437,20 @@
 						<button id="addPage">+ Add page</button>
 						<button id="addTrack" disabled>+ Add track</button>
 					</div>
-					<nav class="page-nav" aria-label="Track pages">
-						<button id="prevPage" aria-label="Previous page" disabled>‹</button>
-						<div id="pages"></div>
-						<button id="nextPage" aria-label="Next page" disabled>›</button>
-					</nav>
+					<nav id="pages" aria-label="Track pages"></nav>
 				</div>
-				<div id="grid"></div>
-				<div class="sequence-footer" aria-hidden="true"><span></span><div id="leds"></div></div>
+				<div class="controller-body">
+					<div id="grid"></div>
+					<div class="controller-side" role="group" aria-label="Pad previews">
+						<button class="controller-key" id="drumPreview" aria-label="Drum, hold to show playhead" aria-pressed="false" title="Hold to show the playhead">Drum</button>
+						<button class="controller-key" id="notePreview" aria-label="Note, hold to show track colors" aria-pressed="false" title="Hold to show track colors">Note</button>
+					</div>
+					<div class="sequence-footer">
+						<div id="leds" aria-hidden="true"></div>
+						<button class="controller-key" id="prevPage" aria-label="Previous page" disabled>◀</button>
+						<button class="controller-key" id="nextPage" aria-label="Next page" disabled>▶</button>
+					</div>
+				</div>
 			</section>
 			<p id="patternStatus"></p>
 		</main>

@@ -31,7 +31,7 @@ static ableton::Link& getLink() {
 }
 
 static std::atomic<bool> active{false};
-static std::atomic<int> currentStep{-1};
+static std::atomic<long long> currentStep{-1};
 
 static std::thread playbackThread;
 static std::mutex engineMutex;
@@ -164,10 +164,7 @@ static void playbackLoop() {
                     }
 
                     if (!initialized || absoluteStep != lastAbsoluteStep) {
-                        const auto offset = absoluteStep - firstBarStep;
-                        const int step = static_cast<int>(
-                            (offset % maxTrackLength + maxTrackLength) % maxTrackLength
-                        );
+                        const auto step = std::max(0LL, absoluteStep - firstBarStep);
 
                         silence();
                         std::array<unsigned char, 128> velocities{};
@@ -401,7 +398,7 @@ Napi::Value Shutdown(const Napi::CallbackInfo& info) {
 Napi::Number GetCurrentStep(const Napi::CallbackInfo& info) {
     return Napi::Number::New(
         info.Env(),
-        currentStep.load()
+        static_cast<double>(currentStep.load())
     );
 }
 
@@ -435,7 +432,7 @@ Napi::Value SetPattern(const Napi::CallbackInfo& info) {
         auto row = stepValue.As<Napi::Array>();
         const auto length = row.Length();
         if (!(note >= 0 && note <= 127 && std::floor(note) == note) ||
-            (length != 8 && length != 16 && length != 32 && length != maxTrackLength)) {
+            ((length < 1 || length > 16) && length != 32 && length != maxTrackLength)) {
             return invalidPattern();
         }
 

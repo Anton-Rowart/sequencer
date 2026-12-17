@@ -82,13 +82,13 @@ const palette = [
 
 const gridSize = 8;
 const defaultVelocity = 127;
-const trackLengths = [8, 16, 32, 64];
+const trackLengths = [...Array.from({ length: 16 }, (_, index) => index + 1), 32, 64];
 let tracks = defaultNotes.slice(0, 4).map((_, i) => makeTrack(i, 0, 16));
 let pages = [[]];
 rebuildLayout();
 let page = 0;
-let showColors = false;
-let showPlayhead = false;
+const controllerPreview = { colors: false, playhead: false };
+const screenPreview = { colors: false, playhead: false };
 const heldPads = new Map();
 
 function makeTrack(index, pageIndex, length = 8) {
@@ -111,8 +111,12 @@ function rebuildLayout() {
 	}
 }
 
-function fitsOnPage(pageIndex, extraSteps) {
-	return pages[pageIndex].length * gridSize + extraSteps <= gridSize * gridSize;
+function rowsForSteps(steps) {
+	return Math.ceil(steps / gridSize);
+}
+
+function fitsOnPage(pageIndex, extraRows) {
+	return pages[pageIndex].length + extraRows <= gridSize;
 }
 
 function syncPattern() {
@@ -144,8 +148,8 @@ function emit() {
 			page,
 			pageCount: pages.length,
 			rows: pages[page],
-			showColors,
-			showPlayhead,
+			showColors: controllerPreview.colors || screenPreview.colors,
+			showPlayhead: controllerPreview.playhead || screenPreview.playhead,
 			stepVelocity: held && { t: tracks.indexOf(held.track), step: held.step, velocity: held.velocity },
 			current: running ? current : -1,
 			running,
@@ -280,10 +284,11 @@ function stop() {
 const velocityFader = 0x30;
 const padHoldThresholdMs = 250;
 const transportButton = 0x70;
-const playheadButton = 0x74;
-const colorsButton = 0x75;
-const previousButton = 0x76;
-const nextButton = 0x77;
+const drumButton = 0x75;
+const noteButton = 0x76;
+const previousButton = 0x6a;
+const nextButton = 0x6b;
+const firstTrackButton = 0x64;
 const ledValues = new Map();
 
 function setLed(status, note, value) {
@@ -296,13 +301,15 @@ function setLed(status, note, value) {
 function renderController() {
 	if (!mo?.isPortOpen()) return;
 	const playingStep = running ? current : -1;
+	const showColors = controllerPreview.colors || screenPreview.colors;
+	const showPlayhead = controllerPreview.playhead || screenPreview.playhead;
 	for (let row = 0; row < gridSize; row++) {
 		const lane = pages[page][row];
 		const track = lane && tracks[lane.t];
 		for (let col = 0; col < gridSize; col++) {
+			const step = (lane?.offset ?? 0) + col;
 			let color = 0;
-			if (track) {
-				const step = lane.offset + col;
+			if (track && step < track.steps.length) {
 				const cursor = showPlayhead && playingStep >= 0 && playingStep % track.steps.length === step;
 				if (cursor) color = 3; // White in the APC palette.
 				else if (showColors || track.steps[step]) color = track.color;
@@ -312,13 +319,11 @@ function renderController() {
 	}
 
 	for (let col = 0; col < gridSize; col++) {
-		setLed(0x90, 100 + col, Number(playingStep >= 0 && playingStep % gridSize === col));
+		setLed(0x90, firstTrackButton + col, Number(playingStep >= 0 && playingStep % gridSize === col));
 	}
 	setLed(0x90, transportButton, Number(running));
-	setLed(0x90, playheadButton, Number(showPlayhead));
-	setLed(0x90, colorsButton, Number(showColors));
-	setLed(0x90, previousButton, Number(page > 0));
-	setLed(0x90, nextButton, Number(page + 1 < pages.length));
+	setLed(0x90, drumButton, Number(showPlayhead));
+	setLed(0x90, noteButton, Number(showColors));
 }
 
 function toggle(track, step) {
@@ -371,6 +376,7 @@ function controllerPad(note, pressed) {
 	if (!lane) return;
 	const track = tracks[lane.t];
 	const step = lane.offset + note % gridSize;
+	if (step >= track.steps.length) return;
 	heldPads.set(note, {
 		track,
 		step,
@@ -378,6 +384,13 @@ function controllerPad(note, pressed) {
 		adjusted: false,
 		pressedAt: performance.now(),
 	});
+	emit();
+}
+
+function setPreview(source, mode, pressed) {
+	if (source[mode] === pressed) return;
+	source[mode] = pressed;
+	renderController();
 	emit();
 }
 
@@ -392,11 +405,8 @@ function controllerMessage(_, [status, note, velocity]) {
 		controllerPad(note, pressed);
 		return;
 	}
-	if (note === playheadButton || note === colorsButton) {
-		if (note === playheadButton) showPlayhead = pressed;
-		else showColors = pressed;
-		renderController();
-		emit();
+	if (note === drumButton || note === noteButton) {
+		setPreview(controllerPreview, note === drumButton ? "playhead" : "colors", pressed);
 		return;
 	}
 	if (!pressed) return;
@@ -420,7 +430,7 @@ function disconnectController() {
 	mi = mo = null;
 	ledValues.clear();
 	heldPads.clear();
-	showColors = showPlayhead = false;
+	controllerPreview.colors = controllerPreview.playhead = false;
 	emit();
 }
 
@@ -560,7 +570,7 @@ function readPattern(pattern) {
 		if ([3, 4].includes(pattern.version) && Array.isArray(pattern.pages) && pattern.pages.length &&
 			pattern.pages.every((group) => Array.isArray(group) &&
 				group.every((track) => isTrack(track) && (pattern.version === 3 || hasTrackVelocities(track))) &&
-				group.reduce((total, track) => total + track.steps.length, 0) <= gridSize * gridSize)) {
+				group.reduce((total, track) => total + rowsForSteps(track.steps.length), 0) <= gridSize)) {
 			return pattern;
 		}
 		if (pattern.version === 2 && Array.isArray(pattern.tracks) && pattern.tracks.every(isTrack)) {
@@ -568,13 +578,14 @@ function readPattern(pattern) {
 			let occupied = 0;
 			const savedPages = [group];
 			for (const track of pattern.tracks) {
-				if (occupied + track.steps.length > gridSize * gridSize) {
+				const trackRows = rowsForSteps(track.steps.length);
+				if (occupied + trackRows > gridSize) {
 					group = [];
 					occupied = 0;
 					savedPages.push(group);
 				}
 				group.push(track);
-				occupied += track.steps.length;
+				occupied += trackRows;
 			}
 			return { ...pattern, pages: savedPages };
 		}
@@ -676,14 +687,19 @@ ipcMain.handle("action", (_, a) => {
 
 	switch (a.type) {
 		case "pad":
-			if (track && Number.isInteger(a.s) && a.page === page && pages[page].some(({ t, offset }) =>
-				t === a.t && a.s >= offset && a.s < offset + gridSize)) {
+			if (track && track.page === page && a.page === page &&
+				Number.isInteger(a.s) && a.s >= 0 && a.s < track.steps.length) {
 				cancelHeldPads(track, a.s, a.s + 1);
 				toggle(track, a.s);
 			}
 			break;
 		case "page":
 			selectPage(a.value);
+			break;
+		case "preview":
+			if ((a.mode === "colors" || a.mode === "playhead") && typeof a.pressed === "boolean") {
+				setPreview(screenPreview, a.mode, a.pressed);
+			}
 			break;
 		case "play":
 			play();
@@ -696,7 +712,7 @@ ipcMain.handle("action", (_, a) => {
 			selectPage(pages.length - 1);
 			break;
 		case "add-track": {
-			if (a.page !== page || !fitsOnPage(page, gridSize)) break;
+			if (a.page !== page || !fitsOnPage(page, 1)) break;
 			const nextPageTrack = tracks.findIndex((entry) => entry.page > page);
 			const position = nextPageTrack === -1 ? tracks.length : nextPageTrack;
 			tracks.splice(position, 0, makeTrack(tracks.length, page));
@@ -713,7 +729,7 @@ ipcMain.handle("action", (_, a) => {
 			break;
 		case "track-length":
 			if (!track || track.page !== page || !trackLengths.includes(a.value) ||
-				!fitsOnPage(track.page, a.value - track.steps.length)) {
+				!fitsOnPage(track.page, rowsForSteps(a.value) - rowsForSteps(track.steps.length))) {
 				emit();
 				break;
 			}
