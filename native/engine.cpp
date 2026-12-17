@@ -2,6 +2,7 @@
 #include <ableton/Link.hpp>
 #include <RtMidi.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -34,15 +35,15 @@ static std::atomic<int> currentStep{-1};
 static std::thread playbackThread;
 static std::mutex engineMutex;
 
-static int mode = 4;
-
-static const unsigned char notes[] = {
-    36, 38, 42, 46, 39, 45, 37, 56
+struct Track {
+    unsigned char note;
+    std::vector<bool> steps;
 };
 
-static std::vector<std::vector<bool>> steps(
-    4, std::vector<bool>(16, false)
-);
+static int stepsPerBar = 16;
+static constexpr int maxTrackLength = 64;
+static std::vector<Track> tracks;
+static std::array<bool, 128> soundingNotes{};
 
 static std::unique_ptr<RtMidiOut> midiOut;
 
@@ -90,14 +91,18 @@ static void sendMidi(
     }
 #endif
 
-    if (midiOut && midiOut->isPortOpen()) {
+    // RtMidi reports isPortOpen() only for connections to existing ports.
+    if (midiOut) {
         midiOut->sendMessage(&message);
     }
 }
 
 static void silence() {
-    for (auto note : notes) {
-        sendMidi(0x89, note, 0);
+    for (size_t note = 0; note < soundingNotes.size(); ++note) {
+        if (soundingNotes[note]) {
+            sendMidi(0x89, static_cast<unsigned char>(note), 0);
+            soundingNotes[note] = false;
+        }
     }
 }
 
@@ -132,79 +137,61 @@ static void playbackLoop() {
     auto& abletonLink = *linkInstance;
 
     long long lastAbsoluteStep = 0;
-
+    long long firstBarStep = 0;
     bool initialized = false;
-    bool wasPlaying = false;
 
     while (active.load()) {
         try {
             auto state = abletonLink.captureAppSessionState();
             auto now = abletonLink.clock().micros();
-
-            bool playing = state.isPlaying();
+            auto startTime = state.timeForIsPlaying();
 
             {
                 std::lock_guard<std::mutex> lock(engineMutex);
 
-                if (playing) {
-                    int stepsPerBar = 64 / mode;
-                    double stepsPerBeat = stepsPerBar / 4.0;
-
-                    double beat = state.beatAtTime(now, 4.0);
-
-                    long long absoluteStep =
-                        static_cast<long long>(
-                            std::floor(beat * stepsPerBeat)
-                        );
+                if (state.isPlaying() && now >= startTime) {
+                    constexpr double beatsPerBar = 4.0;
+                    const double stepsPerBeat = stepsPerBar / beatsPerBar;
+                    const auto beat = state.beatAtTime(now, beatsPerBar);
+                    const auto absoluteStep = static_cast<long long>(std::floor(beat * stepsPerBeat));
 
                     if (!initialized) {
-                        lastAbsoluteStep = absoluteStep;
-                        initialized = true;
+                        const auto startBeat = state.beatAtTime(startTime, beatsPerBar);
+                        firstBarStep = static_cast<long long>(
+                            std::floor(startBeat / beatsPerBar + 1e-6)
+                        ) * stepsPerBar;
                     }
 
-                    if (absoluteStep != lastAbsoluteStep) {
-                        lastAbsoluteStep = absoluteStep;
-
-                        int step = static_cast<int>(
-                            ((absoluteStep % stepsPerBar)
-                            + stepsPerBar) % stepsPerBar
+                    if (!initialized || absoluteStep != lastAbsoluteStep) {
+                        const auto offset = absoluteStep - firstBarStep;
+                        const int step = static_cast<int>(
+                            (offset % maxTrackLength + maxTrackLength) % maxTrackLength
                         );
 
                         silence();
-
-                        for (int track = 0; track < mode; track++) {
-                            if (steps[track][step]) {
-                                sendMidi(
-                                    0x99,
-                                    notes[track],
-                                    127
-                                );
+                        for (const auto& track : tracks) {
+                            if (track.steps[step % track.steps.size()] && !soundingNotes[track.note]) {
+                                soundingNotes[track.note] = true;
+                                sendMidi(0x99, track.note, 127);
                             }
                         }
 
+                        lastAbsoluteStep = absoluteStep;
                         currentStep.store(step);
+                        initialized = true;
                     }
-
-                } else {
-                    if (wasPlaying) {
-                        silence();
-                    }
-
+                } else if (initialized || currentStep.load() >= 0) {
+                    silence();
                     currentStep.store(-1);
                     initialized = false;
                 }
-
-                wasPlaying = playing;
             }
-
         } catch (...) {
             currentStep.store(-1);
             initialized = false;
         }
 
-        std::this_thread::sleep_for(
-            std::chrono::microseconds(250)
-        );
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
     }
 
     std::lock_guard<std::mutex> lock(engineMutex);
@@ -412,52 +399,53 @@ Napi::Number GetCurrentStep(const Napi::CallbackInfo& info) {
 }
 
 Napi::Value SetPattern(const Napi::CallbackInfo& info) {
-    int nextMode = info[0].As<Napi::Number>().Int32Value();
-
-    if (nextMode != 4 && nextMode != 8) {
-        Napi::Error::New(info.Env(), "Invalid mode")
-            .ThrowAsJavaScriptException();
-
+    const auto invalidPattern = [&info]() {
+        Napi::TypeError::New(info.Env(), "Invalid pattern").ThrowAsJavaScriptException();
         return info.Env().Undefined();
-    }
+    };
 
+    if (!info[0].IsNumber() || !info[1].IsArray()) {
+        return invalidPattern();
+    }
+    const double resolution = info[0].As<Napi::Number>().DoubleValue();
     auto input = info[1].As<Napi::Array>();
-
-    if (input.Length() != static_cast<uint32_t>(nextMode)) {
-        Napi::Error::New(info.Env(), "Invalid pattern")
-            .ThrowAsJavaScriptException();
-
-        return info.Env().Undefined();
+    if (resolution != 8 && resolution != 16) {
+        return invalidPattern();
     }
 
-    std::vector<std::vector<bool>> nextSteps;
+    std::vector<Track> nextTracks;
+    nextTracks.reserve(input.Length());
+    for (uint32_t t = 0; t < input.Length(); ++t) {
+        const auto entry = input.Get(t);
+        if (!entry.IsObject()) return invalidPattern();
 
-    for (int track = 0; track < nextMode; track++) {
-        auto row = input.Get(track).As<Napi::Array>();
+        auto track = entry.As<Napi::Object>();
+        const auto noteValue = track.Get("note");
+        const auto stepValue = track.Get("steps");
+        if (!noteValue.IsNumber() || !stepValue.IsArray()) return invalidPattern();
 
-        if (row.Length() != static_cast<uint32_t>(64 / nextMode)) {
-            Napi::Error::New(info.Env(), "Invalid track length")
-                .ThrowAsJavaScriptException();
-
-            return info.Env().Undefined();
+        const double note = noteValue.As<Napi::Number>().DoubleValue();
+        auto row = stepValue.As<Napi::Array>();
+        const auto length = row.Length();
+        if (!(note >= 0 && note <= 127 && std::floor(note) == note) ||
+            (length != 8 && length != 16 && length != 32 && length != maxTrackLength)) {
+            return invalidPattern();
         }
 
-        std::vector<bool> nextRow;
-
-        for (uint32_t step = 0; step < row.Length(); step++) {
-            nextRow.push_back(
-                row.Get(step).As<Napi::Boolean>().Value()
-            );
+        Track nextTrack{static_cast<unsigned char>(note), {}};
+        nextTrack.steps.reserve(length);
+        for (uint32_t step = 0; step < length; ++step) {
+            const auto value = row.Get(step);
+            if (!value.IsBoolean()) return invalidPattern();
+            nextTrack.steps.push_back(value.As<Napi::Boolean>().Value());
         }
-
-        nextSteps.push_back(nextRow);
+        nextTracks.push_back(std::move(nextTrack));
     }
 
     {
         std::lock_guard<std::mutex> lock(engineMutex);
-
-        mode = nextMode;
-        steps = std::move(nextSteps);
+        stepsPerBar = static_cast<int>(resolution);
+        tracks = std::move(nextTracks);
     }
 
     return info.Env().Undefined();

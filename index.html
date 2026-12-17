@@ -15,7 +15,7 @@
 				padding: 24px;
 			}
 			main {
-				max-width: 760px;
+				max-width: 920px;
 				margin: auto;
 			}
 			header {
@@ -79,48 +79,143 @@
 			.display input[hidden] {
 				display: none;
 			}
-			#grid,
-			#leds {
+			.sequencer {
+				--controls-width: 216px;
+				--pad-gap: 6px;
+			}
+			.sequence-toolbar {
 				display: grid;
-				grid-template-columns: repeat(8, minmax(0, 1fr));
-				gap: 7px;
+				grid-template-columns: var(--controls-width) minmax(0, 1fr);
+				gap: var(--pad-gap);
+				margin-bottom: 10px;
+			}
+			.track-actions {
+				display: flex;
+				gap: 6px;
+			}
+			.page-nav, #pages {
+				display: flex;
+				gap: 4px;
+				align-items: center;
+			}
+			.page-nav {
+				min-width: 0;
+			}
+			#pages {
+				position: relative;
+				min-width: 0;
+				overflow-x: auto;
+				scrollbar-width: none;
+			}
+			.page-nav button {
+				flex-shrink: 0;
+				min-width: 26px;
+				padding: 7px 4px;
+				font-variant-numeric: tabular-nums;
+			}
+			#pages button[aria-current="page"] {
+				color: #fff;
+				background: #59332f;
+				border-color: #b76b5f;
+			}
+			#grid {
+				display: grid;
+				gap: var(--pad-gap);
+			}
+			.track, .sequence-footer {
+				display: grid;
+				grid-template-columns: var(--controls-width) repeat(8, minmax(0, 1fr));
+				gap: var(--pad-gap);
+			}
+			.track-controls {
+				display: grid;
+				grid-template-columns: 22px 22px 69px 67px 20px;
+				gap: 3px;
+				align-items: center;
+			}
+			.track-sidebar {
+				align-self: stretch;
+				display: grid;
+				align-items: center;
+			}
+			.track.continuation .track-controls, .track:not(.continuation) .step-range {
+				display: none;
+			}
+			.track.empty .track-sidebar {
+				display: block;
+				visibility: hidden;
+			}
+			.step-range {
+				margin-left: 25px;
+				padding: 3px 8px;
+				border-left: 3px solid var(--track-color);
+				color: #aaa;
+				font-size: 11px;
+				font-variant-numeric: tabular-nums;
+			}
+			.track-controls select, .track-controls button {
+				min-width: 0;
+				padding: 5px 2px;
+				font-size: 11px;
+			}
+			.track-number {
+				color: #aaa;
+				font-variant-numeric: tabular-nums;
+				text-align: center;
+			}
+			.track-controls .track-color {
+				height: 27px;
+				background: var(--track-color);
+				border-color: #ffffff32;
+			}
+			.track-controls .remove-track {
+				color: #bbb;
+				background: transparent;
+				border-color: transparent;
+				font-size: 15px;
+			}
+			button:disabled {
+				cursor: default;
+				opacity: .5;
 			}
 			.pad {
-				height: clamp(30px, 6.8vh, 65px);
+				height: clamp(25px, 6vh, 58px);
 				padding: 0;
 				background: #343638;
 				border: 1px solid #4b4d50;
 				border-radius: 5px;
 				box-shadow: inset 0 -3px #252729;
 			}
-			.pad:nth-child(16n + 9),
-			.pad:nth-child(16n + 10),
-			.pad:nth-child(16n + 11),
-			.pad:nth-child(16n + 12),
-			.pad:nth-child(16n + 13),
-			.pad:nth-child(16n + 14),
-			.pad:nth-child(16n + 15),
-			.pad:nth-child(16n + 16) {
-				margin-bottom: 5px;
+			.pad:disabled {
+				background: #1d1f20;
+				border-color: #333537;
+				box-shadow: none;
 			}
-			.pad.on {
-				background: #df423c;
-				border-color: #ff6961;
-				box-shadow: inset 0 -3px #a92d29;
+			.pad.on, .pad.preview {
+				background: var(--track-color);
+				border-color: var(--track-color);
+				box-shadow: inset 0 -3px #0004;
+			}
+			.pad.cursor {
+				background: #fff;
+				border-color: #fff;
+				box-shadow: 0 0 8px #fff8;
+			}
+			.sequence-footer {
+				margin-top: 10px;
 			}
 			#leds {
-				margin-top: 12px;
+				display: contents;
 			}
 			.led {
-				height: 13px;
-				background: #343a35;
-				border: 1px solid #484f49;
+				height: 10px;
+				background: #343638;
+				border: 1px solid #4b4d50;
 				border-radius: 2px;
 			}
 			.led.on {
-				background: #8df1a0;
-				border-color: #aaffb8;
-				box-shadow: 0 0 8px #70df8866;
+				background: #e34a42;
+				border-color: #ff6961;
 			}
 			dialog {
 				background: #222426;
@@ -163,41 +258,6 @@
 				outline: 2px solid #ff6961;
 				outline-offset: 2px;
 			}
-			#grid {
-				display: flex;
-				flex-direction: column;
-				gap: 9px;
-			}
-			.track {
-				display: grid;
-				grid-template-columns: repeat(8, minmax(0, 1fr));
-				gap: 7px;
-				position: relative;
-			}
-			.track .pad {
-				margin: 0 !important;
-				height: clamp(28px, 5.7vh, 58px);
-			}
-			.track .pad.on {
-				background: var(--track-color);
-				border-color: var(--track-color);
-				box-shadow: inset 0 -3px #0004;
-			}
-			.track-color {
-				position: absolute;
-				left: -23px;
-				top: 0;
-				bottom: 0;
-				width: 16px;
-				padding: 0;
-				border: 0;
-				border-radius: 3px;
-				background: var(--track-color);
-			}
-			#grid,
-			#leds {
-				margin-left: 24px;
-			}
 			header {
 				flex-wrap: wrap;
 			}
@@ -224,10 +284,9 @@
 			#portName {
 				width: 100%;
 			}
-			.led.on {
-				background: #e34a42;
-				border-color: #ff6961;
-				box-shadow: none;
+			.swatches button[aria-pressed="true"] {
+				outline: 2px solid #fff;
+				outline-offset: 2px;
 			}
 		</style>
 	</head>
@@ -238,14 +297,27 @@
 					<svg id="digits" viewBox="0 0 105 48" aria-hidden="true"></svg
 					><input id="bpm" type="text" inputmode="numeric" value="120" hidden aria-label="BPM" /><small>BPM</small>
 				</div>
-				<button id="play">START</button><button id="clear">CLEAR</button
-				><select id="mode" aria-label="Track mode">
-					<option value="4">4 × 16</option>
-					<option value="8">8 × 8</option></select
-				><button id="save">Save</button><button id="load">Load</button><button id="settings" aria-label="Settings">⚙</button>
+				<button id="play">START</button>
+				<button id="clear">CLEAR</button>
+				<button id="save">Save</button>
+				<button id="load">Load</button>
+				<button id="settings" aria-label="Settings">⚙</button>
 			</header>
-			<div id="grid"></div>
-			<div id="leds"></div>
+			<section class="sequencer" aria-label="Track sequencer">
+				<div class="sequence-toolbar">
+					<div class="track-actions">
+						<button id="addPage">+ Add page</button>
+						<button id="addTrack" disabled>+ Add track</button>
+					</div>
+					<nav class="page-nav" aria-label="Track pages">
+						<button id="prevPage" aria-label="Previous page" disabled>‹</button>
+						<div id="pages"></div>
+						<button id="nextPage" aria-label="Next page" disabled>›</button>
+					</nav>
+				</div>
+				<div id="grid"></div>
+				<div class="sequence-footer" aria-hidden="true"><span></span><div id="leds"></div></div>
+			</section>
 			<p id="patternStatus"></p>
 		</main>
 		<dialog id="ports">

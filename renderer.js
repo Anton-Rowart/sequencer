@@ -1,56 +1,179 @@
 const $ = (id) => document.getElementById(id),
 	action = (type, extra = {}) => window.api.action({ type, ...extra });
-let pads = [],
-	mode = 0,
-	trackColors = [],
-	palette = [];
-const leds = [];
-function build(m) {
-	mode = m;
-	pads = [];
-	$("grid").replaceChildren();
-	for (let t = 0; t < m; t++) {
-		const group = document.createElement("div");
-		group.className = "track";
-		const color = document.createElement("button");
-		color.className = "track-color";
-		color.setAttribute("aria-label", `Track ${t + 1} color`);
-		color.onclick = () => chooseColor(t);
-		group.append(color);
-		pads[t] = [];
-		for (let s = 0; s < 64 / m; s++) {
-			const b = document.createElement("button");
-			b.className = "pad";
-			b.setAttribute("aria-label", `Track ${t + 1}, step ${s + 1}`);
-			b.onclick = () => action("pad", { t, s });
-			group.append(b);
-			pads[t].push(b);
-		}
-		$("grid").append(group);
-	}
+const gridSize = 8;
+const noteNames = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+let state;
+let tabButtons = [];
+
+function button(text, label) {
+	const element = document.createElement("button");
+	element.textContent = text;
+	if (label) element.setAttribute("aria-label", label);
+	return element;
 }
+
+function select(label, options) {
+	const element = document.createElement("select");
+	element.setAttribute("aria-label", label);
+	element.append(...options);
+	return element;
+}
+
 function chooseColor(t) {
-	$("swatches").replaceChildren(
-		...palette.map((c) => {
-			const b = document.createElement("button");
-			b.style.background = c.hex;
-			b.setAttribute("aria-label", c.hex);
-			b.onclick = () => {
-				action("color", { t, value: c.id });
-				$("colorDialog").close();
-			};
-			return b;
-		}),
-	);
+	$("swatches").replaceChildren(...state.palette.map(({ name, id, hex }) => {
+		const swatch = button("", name);
+		swatch.title = name;
+		swatch.style.background = hex;
+		swatch.setAttribute("aria-pressed", String(state.tracks[t].color === id));
+		swatch.onclick = () => {
+			action("color", { t, value: id });
+			$("colorDialog").close();
+		};
+		return swatch;
+	}));
 	$("colorDialog").showModal();
 }
-$("colorClose").onclick = () => $("colorDialog").close();
-for (let i = 0; i < 8; i++) {
-	const l = document.createElement("div");
-	l.className = "led";
-	$("leds").append(l);
-	leds.push(l);
+
+function buildRow(index) {
+	const row = document.createElement("div");
+	row.className = "track empty";
+	const controls = document.createElement("div");
+	controls.className = "track-controls";
+	const title = document.createElement("span");
+	title.className = "track-number";
+	const color = button("");
+	color.className = "track-color";
+	color.onclick = () => chooseColor(state.rows[index].t);
+	const length = select("", []);
+	length.onchange = () => {
+		const { t } = state.rows[index];
+		const track = state.tracks[t];
+		const value = Number(length.value);
+		if (track.steps.slice(value).some(Boolean) && !confirm("Shorten this track and discard steps beyond its new length?")) {
+			length.value = track.steps.length;
+			return;
+		}
+		action("track-length", { t, value });
+	};
+	const note = select("", Array.from({ length: 128 }, (_, n) =>
+		new Option(`${noteNames[n % 12]}${Math.floor(n / 12) - 1} · ${n}`, n),
+	));
+	note.onchange = () => action("track-note", { t: state.rows[index].t, value: Number(note.value) });
+	const remove = button("×");
+	remove.className = "remove-track";
+	remove.onclick = () => {
+		const { t } = state.rows[index];
+		if (!state.tracks[t].steps.some(Boolean) || confirm(`Remove track ${t + 1} and its steps?`)) {
+			action("remove-track", { t });
+		}
+	};
+	controls.append(title, color, length, note, remove);
+	const range = document.createElement("span");
+	range.className = "step-range";
+	const sidebar = document.createElement("div");
+	sidebar.className = "track-sidebar";
+	sidebar.append(controls, range);
+	const pads = Array.from({ length: gridSize }, (_, col) => {
+		const pad = button("");
+		pad.className = "pad";
+		pad.disabled = true;
+		pad.onclick = () => {
+			const { t, offset } = state.rows[index];
+			action("pad", { t, s: offset + col, page: state.page });
+		};
+		return pad;
+	});
+	row.append(sidebar, ...pads);
+	$("grid").append(row);
+	return { row, title, color, length, note, remove, range, pads };
 }
+
+const rows = Array.from({ length: gridSize }, (_, i) => buildRow(i));
+const leds = Array.from({ length: gridSize }, () => {
+	const led = document.createElement("div");
+	led.className = "led";
+	$("leds").append(led);
+	return led;
+});
+
+function renderPages() {
+	if (tabButtons.length !== state.pageCount) {
+		tabButtons = Array.from({ length: state.pageCount }, (_, page) => {
+			const tab = button(String(page + 1), `Page ${page + 1}`);
+			tab.onclick = () => action("page", { value: page });
+			return tab;
+		});
+		$("pages").replaceChildren(...tabButtons);
+	}
+	for (const [page, tab] of tabButtons.entries()) {
+		tab.setAttribute("aria-current", page === state.page ? "page" : "false");
+	}
+	const activeTab = tabButtons[state.page];
+	const pages = $("pages");
+	if (activeTab.offsetLeft < pages.scrollLeft) pages.scrollLeft = activeTab.offsetLeft;
+	const tabEnd = activeTab.offsetLeft + activeTab.offsetWidth;
+	if (tabEnd > pages.scrollLeft + pages.clientWidth) pages.scrollLeft = tabEnd - pages.clientWidth;
+	$("prevPage").disabled = state.page === 0;
+	$("nextPage").disabled = state.page >= state.pageCount - 1;
+}
+
+function renderTracks() {
+	const freeRows = gridSize - state.rows.length;
+	$("addTrack").disabled = freeRows === 0;
+	for (const [index, { row, title, color, length, note, remove, range, pads }] of rows.entries()) {
+		const lane = state.rows[index];
+		row.classList.toggle("empty", !lane);
+		row.classList.toggle("continuation", Boolean(lane?.offset));
+		if (!lane) {
+			for (const pad of pads) {
+				pad.disabled = true;
+				pad.classList.remove("on", "preview", "cursor");
+				pad.removeAttribute("aria-label");
+				pad.removeAttribute("aria-pressed");
+			}
+			continue;
+		}
+
+		const { t, offset } = lane;
+		const track = state.tracks[t];
+		const swatch = state.palette.find(({ id }) => id === track.color);
+		const trackLabel = `Track ${t + 1}`;
+		row.style.setProperty("--track-color", swatch.hex);
+		if (offset === 0) {
+			title.textContent = String(t + 1);
+			color.title = swatch.name;
+			color.setAttribute("aria-label", `${trackLabel} color`);
+			length.setAttribute("aria-label", `${trackLabel} length`);
+			note.setAttribute("aria-label", `${trackLabel} MIDI note`);
+			remove.setAttribute("aria-label", `Remove ${trackLabel.toLowerCase()}`);
+			for (const option of length.options) {
+				option.disabled = Number(option.value) > track.steps.length + freeRows * gridSize;
+			}
+			length.value = track.steps.length;
+			note.value = track.note;
+		} else {
+			range.textContent = `${offset + 1}–${offset + gridSize}`;
+		}
+		for (const [col, pad] of pads.entries()) {
+			const step = offset + col;
+			pad.disabled = false;
+			pad.setAttribute("aria-label", `${trackLabel}, step ${step + 1}`);
+			pad.setAttribute("aria-pressed", String(track.steps[step]));
+			pad.classList.toggle("on", track.steps[step]);
+			pad.classList.toggle("preview", state.showColors);
+			pad.classList.toggle("cursor", state.showPlayhead &&
+				state.current >= 0 && state.current % track.steps.length === step);
+		}
+	}
+	leds.forEach((led, col) => led.classList.toggle("on", state.current >= 0 && state.current % gridSize === col));
+}
+
+$("addPage").onclick = () => action("add-page");
+$("addTrack").onclick = () => action("add-track", { page: state.page });
+$("prevPage").onclick = () => action("page", { value: state.page - 1 });
+$("nextPage").onclick = () => action("page", { value: state.page + 1 });
+$("colorClose").onclick = () => $("colorDialog").close();
+
 let bpm = 120,
 	drag = null;
 const shapes = [
@@ -130,32 +253,24 @@ $("bpm").addEventListener("keydown", (e) => {
 	}
 });
 draw();
-window.api.state((s) => {
-	if (mode !== s.mode) build(s.mode);
-	palette = s.palette;
-	trackColors = s.colors;
-	$("mode").value = String(mode);
-	if (!drag && $("bpm").hidden) {
-		bpm = s.bpm;
+window.api.state((next) => {
+	const tempo = Math.round(next.bpm);
+	if (!drag && $("bpm").hidden && bpm !== tempo) {
+		bpm = tempo;
 		draw();
 	}
-	s.steps.forEach((r, t) => {
-		const hex = palette.find((c) => c.id === trackColors[t]).hex;
-		$("grid").children[t].style.setProperty("--track-color", hex);
-		r.forEach((v, i) => {
-			pads[t][i].classList.toggle("on", v);
-			pads[t][i].setAttribute("aria-pressed", v);
-		});
-	});
-	leds.forEach((l, i) => l.classList.toggle("on", s.current >= 0 && s.current % 8 === i));
-	$("play").textContent = s.running ? "STOP" : "START";
-	document.getElementById("version").textContent = `v${state.version}`;
+	if (!state) {
+		for (const { length } of rows) {
+			length.append(...next.trackLengths.map((n) => new Option(`${n} steps`, n)));
+		}
+	}
+	const pageChanged = state?.page !== next.page || state?.pageCount !== next.pageCount;
+	state = next;
+	if (pageChanged) renderPages();
+	renderTracks();
+	$("play").textContent = state.running ? "STOP" : "START";
+	$("version").textContent = `v${state.version}`;
 });
-$("mode").onchange = () => {
-	const value = Number($("mode").value);
-	if (confirm("Changing mode clears the current pattern. Continue?")) action("mode", { value });
-	else $("mode").value = String(mode);
-};
 $("save").onclick = () => {
 	$("patternName").value = "";
 	$("saveDialog").showModal();

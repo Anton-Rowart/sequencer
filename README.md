@@ -4,7 +4,15 @@ npm start
 
 Settings: select controller input/output and Connect. Enter a virtual output name and Create port. On macOS CoreMIDI creates it; Windows uses the installed teVirtualMIDI SDK DLL via Koffi. Install the vendor driver/SDK first. If DLL discovery fails set VIRTUALMIDI_DLL to the full installed DLL path before launching. Existing loopMIDI output is an optional fallback (Use existing port). No vendor binaries are redistributed. Windows x64/x86 only for SDK adapter; runtime untested. Ableton: enable Track for the created input, select All Channels and Monitor In. Disable APC control surface if it conflicts.
 
-4×16 and 8×8 both span one 4/4 bar; switching clears the pattern after confirmation. Eight track colors use approximate APC palette swatches; hardware colors and lower LEDs require testing. Save asks for a name then a JSON destination; Load opens a JSON pattern. Tempo, mode, colors and steps are stored. No external clock sync. npm run dist builds on the target OS; not prebuilt.
+## Tracks and pages
 
-## MIDI Clock master
-Enable Sync and Track on the Sequencer MIDI input in Ableton Live, then enable EXT in Live. Start/stop from the app or the top Scene Launch button on APC mini mk2. BPM is controlled by the app. Stop resets to the first step. Disable competing clock sources and APC control surface assignments if they conflict. Clock is sent during playback only. Timing uses Node timers and is not sample accurate.
+Every page is an 8×8 grid. An 8-, 16-, 32-, or 64-step track occupies one, two, four, or eight adjacent rows on the same page. Steps run left to right, then continue on the next row. Use **Add page** to open a new empty page and **Add track** to add an 8-step track to the selected page. Track lengths that exceed the space on that page are disabled, as is **Add track** when the page is full. Use the controls beside a track’s first row to set its color, MIDI note (0–127), and loop length. All tracks loop independently while you switch pages, at 16 steps per 4/4 bar in new sessions. Select a numbered page or use the arrows to view its tracks.
+
+On APC mini mk2, use the controller’s Session View MIDI ports. The top right button starts or stops playback. The four bottom right Scene Launch buttons are assigned top to bottom:
+
+1. Hold to show the current step on each visible track in white. The bottom LEDs show the current column during playback.
+2. Hold to show the color of every assigned pad on the current page. Release to return to the programmed steps.
+3. Previous page.
+4. Next page.
+
+**Save** and **Load** use JSON files and preserve the page layout, including empty pages. Patterns saved in the older 4×16 and 8×8 layouts keep their notes, steps, colors, tempo, and original steps per bar when loaded. The native engine uses Ableton Link for tempo and transport sync. Use `npm run build:native` after updating the native source, or `npm run dist` to build the app for the current OS.

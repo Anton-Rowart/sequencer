@@ -64,42 +64,83 @@ let win,
 	current = -1,
 	running = false,
 	bpm = 120,
-	mode = 4,
+	stepsPerBar = 16,
 	portName = "";
 
-const notes = [36, 38, 42, 46, 39, 45, 37, 56];
+const defaultNotes = [36, 38, 42, 46, 39, 45, 37, 56];
 
 const palette = [
-	{ id: 5, hex: "#ff3030" },
-	{ id: 9, hex: "#ff8b30" },
-	{ id: 13, hex: "#ffe030" },
-	{ id: 21, hex: "#35e050" },
-	{ id: 37, hex: "#30dfdf" },
-	{ id: 45, hex: "#3070ff" },
-	{ id: 53, hex: "#a050ff" },
-	{ id: 57, hex: "#ff50b0" },
+	{ id: 5, name: "Red", hex: "#ff0000" },
+	{ id: 9, name: "Orange", hex: "#ff5400" },
+	{ id: 13, name: "Yellow", hex: "#ffff00" },
+	{ id: 21, name: "Green", hex: "#00ff00" },
+	{ id: 37, name: "Sky blue", hex: "#00a9ff" },
+	{ id: 45, name: "Blue", hex: "#0000ff" },
+	{ id: 53, name: "Magenta", hex: "#ff00ff" },
+	{ id: 57, name: "Pink", hex: "#ff0054" },
 ];
 
-let colors = notes.map((_, i) => palette[i].id),
-	steps = makeSteps();
+const gridSize = 8;
+const trackLengths = [8, 16, 32, 64];
+let tracks = defaultNotes.slice(0, 4).map((_, i) => makeTrack(i, 0, 16));
+let pages = [[]];
+rebuildLayout();
+let page = 0;
+let showColors = false;
+let showPlayhead = false;
 
-function makeSteps() {
-	return Array.from({ length: mode }, () => Array(64 / mode).fill(false));
+function makeTrack(index, pageIndex, length = 8) {
+	return {
+		page: pageIndex,
+		note: defaultNotes[index % defaultNotes.length],
+		color: palette[index % palette.length].id,
+		steps: Array(length).fill(false),
+	};
+}
+
+function rebuildLayout() {
+	pages = pages.map(() => []);
+	for (const [t, track] of tracks.entries()) {
+		for (let offset = 0; offset < track.steps.length; offset += gridSize) {
+			pages[track.page].push({ t, offset });
+		}
+	}
+}
+
+function fitsOnPage(pageIndex, extraSteps) {
+	return pages[pageIndex].length * gridSize + extraSteps <= gridSize * gridSize;
 }
 
 function syncPattern() {
-	engine.setPattern(mode, steps);
+	engine.setPattern(stepsPerBar, tracks.map(({ note, steps }) => ({ note, steps })));
+}
+
+function changeTracks() {
+	syncPattern();
+	renderController();
+	emit();
+}
+
+function selectPage(next) {
+	if (!Number.isInteger(next) || next < 0 || next >= pages.length || next === page) return;
+	page = next;
+	renderController();
+	emit();
 }
 
 function emit() {
 	if (win && !win.isDestroyed()) {
 		win.webContents.send("state", {
-			steps,
-			current,
+			tracks,
+			trackLengths,
+			page,
+			pageCount: pages.length,
+			rows: pages[page],
+			showColors,
+			showPlayhead,
+			current: running ? current : -1,
 			running,
 			bpm,
-			mode,
-			colors,
 			palette,
 			portName,
 			version: app.getVersion(),
@@ -175,20 +216,19 @@ function initLink() {
 		if (nextRunning !== running) {
 			running = nextRunning;
 
-			transportLed();
-
 			changed = true;
 		}
 
 		if (nextCurrent !== current) {
 			current = nextCurrent;
 
-			cursor();
-
 			changed = true;
 		}
 
-		if (changed) emit();
+		if (changed) {
+			renderController();
+			emit();
+		}
 	}, 16);
 
 	log("initLink completed");
@@ -222,75 +262,98 @@ function stop() {
 	running = false;
 	current = -1;
 
-	cursor();
-	transportLed();
+	renderController();
 	emit();
 }
 
 // APC Mini MIDI
 
-function send(port, msg) {
-	if (port) port.sendMessage(msg);
+const transportButton = 0x70;
+const playheadButton = 0x74;
+const colorsButton = 0x75;
+const previousButton = 0x76;
+const nextButton = 0x77;
+const ledValues = new Map();
+
+function setLed(status, note, value) {
+	const key = status * 128 + note;
+	if (ledValues.get(key) === value) return;
+	mo.sendMessage([status, note, value]);
+	ledValues.set(key, value);
 }
 
-function silence() {
-	engine.silence();
-}
-
-function pad(t, s) {
-	return (7 - (t * (8 / mode) + Math.floor(s / 8))) * 8 + (s % 8);
-}
-
-function paint(t, s) {
-	send(mo, [0x96, pad(t, s), steps[t][s] ? colors[t] : 0]);
-}
-
-function render() {
-	steps.forEach((r, t) => r.forEach((_, s) => paint(t, s)));
-
-	cursor();
-	transportLed();
-}
-
-function cursor() {
-	for (let i = 0; i < 8; i++) {
-		send(mo, [0x90, 100 + i, current >= 0 && current % 8 === i ? 127 : 0]);
+function renderController() {
+	if (!mo?.isPortOpen()) return;
+	const playingStep = running ? current : -1;
+	for (let row = 0; row < gridSize; row++) {
+		const lane = pages[page][row];
+		const track = lane && tracks[lane.t];
+		for (let col = 0; col < gridSize; col++) {
+			let color = 0;
+			if (track) {
+				const step = lane.offset + col;
+				const cursor = showPlayhead && playingStep >= 0 && playingStep % track.steps.length === step;
+				if (cursor) color = 3; // White in the APC palette.
+				else if (showColors || track.steps[step]) color = track.color;
+			}
+			setLed(0x96, (gridSize - 1 - row) * gridSize + col, color);
+		}
 	}
-}
 
-function transportLed() {
-	send(mo, [0x90, 0x70, running ? 1 : 0]);
+	for (let col = 0; col < gridSize; col++) {
+		setLed(0x90, 100 + col, Number(playingStep >= 0 && playingStep % gridSize === col));
+	}
+	setLed(0x90, transportButton, Number(running));
+	setLed(0x90, playheadButton, Number(showPlayhead));
+	setLed(0x90, colorsButton, Number(showColors));
+	setLed(0x90, previousButton, Number(page > 0));
+	setLed(0x90, nextButton, Number(page + 1 < pages.length));
 }
 
 function toggle(t, s) {
-	if (!Number.isInteger(t) || !Number.isInteger(s) || !steps[t] || s < 0 || s >= steps[t].length) return;
+	const track = Number.isInteger(t) ? tracks[t] : undefined;
+	if (!track || !Number.isInteger(s) || s < 0 || s >= track.steps.length) return;
+	track.steps[s] = !track.steps[s];
+	changeTracks();
+}
 
-	steps[t][s] = !steps[t][s];
+function controllerMessage(_, [status, note, velocity]) {
+	if (status !== 0x90 && status !== 0x80) return;
+	const pressed = status === 0x90 && velocity > 0;
+	if (note === playheadButton || note === colorsButton) {
+		if (note === playheadButton) showPlayhead = pressed;
+		else showColors = pressed;
+		renderController();
+		emit();
+		return;
+	}
+	if (!pressed) return;
 
-	syncPattern();
-
-	paint(t, s);
-	emit();
+	if (note === transportButton) play();
+	else if (note === previousButton) selectPage(page - 1);
+	else if (note === nextButton) selectPage(page + 1);
+	else if (note >= 0 && note < gridSize * gridSize) {
+		const row = gridSize - 1 - Math.floor(note / gridSize);
+		const lane = pages[page][row];
+		if (lane) toggle(lane.t, lane.offset + note % gridSize);
+	}
 }
 
 function disconnectController() {
-	if (mo) {
-		send(mo, [0x90, 0x70, 0]);
-
-		for (let n = 0; n < 64; n++) {
-			send(mo, [0x96, n, 0]);
-		}
-
-		for (let i = 0; i < 8; i++) {
-			send(mo, [0x90, 100 + i, 0]);
+	if (mo?.isPortOpen()) {
+		for (const key of ledValues.keys()) {
+			setLed(Math.floor(key / 128), key % 128, 0);
 		}
 	}
 
-	for (const p of [mi, mo]) {
-		if (p) p.closePort();
+	for (const port of [mi, mo]) {
+		if (port?.isPortOpen()) port.closePort();
 	}
 
 	mi = mo = null;
+	ledValues.clear();
+	showColors = showPlayhead = false;
+	emit();
 }
 
 function deletePort() {
@@ -333,20 +396,7 @@ ipcMain.handle("connect", (_, cfg) => {
 
 			mi.openPort(cfg.input);
 
-			mi.on("message", (_, m) => {
-				if (m[0] === 0x90 && m[2] > 0 && m[1] === 0x70) {
-					play();
-
-					return;
-				}
-
-				if (m[0] === 0x90 && m[2] > 0 && m[1] < 64) {
-					const row = 7 - Math.floor(m[1] / 8),
-						h = 8 / mode;
-
-					toggle(Math.floor(row / h), (row % h) * 8 + (m[1] % 8));
-				}
-			});
+			mi.on("message", controllerMessage);
 		}
 
 		if (cfg.output >= 0) {
@@ -355,7 +405,7 @@ ipcMain.handle("connect", (_, cfg) => {
 			mo.openPort(cfg.output);
 		}
 
-		render();
+		renderController();
 
 		log("MIDI controller connected");
 
@@ -407,6 +457,63 @@ ipcMain.handle("virtual-port", (_, cfg) => {
 	}
 });
 
+function isStepArray(steps, lengths) {
+	return Array.isArray(steps) && lengths.includes(steps.length) && steps.every((v) => typeof v === "boolean");
+}
+
+function isNote(note) {
+	return Number.isInteger(note) && note >= 0 && note <= 127;
+}
+
+function isColor(color) {
+	return palette.some(({ id }) => id === color);
+}
+
+function isTrack(track) {
+	return track && isNote(track.note) && isColor(track.color) && isStepArray(track.steps, trackLengths);
+}
+
+function readPattern(pattern) {
+	if (!Number.isFinite(pattern?.bpm) || pattern.bpm < 30 || pattern.bpm > 300) {
+		throw Error("Invalid pattern");
+	}
+
+	if ([8, 16].includes(pattern.stepsPerBar)) {
+		if (pattern.version === 3 && Array.isArray(pattern.pages) && pattern.pages.length &&
+			pattern.pages.every((group) => Array.isArray(group) && group.every(isTrack) &&
+				group.reduce((total, track) => total + track.steps.length, 0) <= gridSize * gridSize)) {
+			return pattern;
+		}
+		if (pattern.version === 2 && Array.isArray(pattern.tracks) && pattern.tracks.every(isTrack)) {
+			let group = [];
+			let occupied = 0;
+			const savedPages = [group];
+			for (const track of pattern.tracks) {
+				if (occupied + track.steps.length > gridSize * gridSize) {
+					group = [];
+					occupied = 0;
+					savedPages.push(group);
+				}
+				group.push(track);
+				occupied += track.steps.length;
+			}
+			return { ...pattern, pages: savedPages };
+		}
+	}
+
+	const { mode, steps, colors } = pattern;
+	if ((pattern.version === 1 || pattern.version === undefined) && [4, 8].includes(mode) &&
+		Array.isArray(steps) && steps.length === mode && steps.every((row) => isStepArray(row, [64 / mode])) &&
+		Array.isArray(colors) && colors.length === gridSize && colors.every(isColor)) {
+		return {
+			...pattern,
+			stepsPerBar: 64 / mode,
+			pages: [steps.map((row, i) => ({ note: defaultNotes[i], color: colors[i], steps: row }))],
+		};
+	}
+	throw Error("Invalid pattern");
+}
+
 ipcMain.handle("pattern", async (_, a) => {
 	try {
 		if (a.type === "save") {
@@ -432,12 +539,14 @@ ipcMain.handle("pattern", async (_, a) => {
 				r.filePath,
 				JSON.stringify(
 					{
-						version: 1,
+						version: 3,
 						name,
 						bpm,
-						mode,
-						colors,
-						steps,
+						stepsPerBar,
+						pages: pages.map((rows) => rows.filter(({ offset }) => offset === 0).map(({ t }) => {
+							const { note, color, steps } = tracks[t];
+							return { note, color, steps };
+						})),
 					},
 					null,
 					2,
@@ -459,35 +568,16 @@ ipcMain.handle("pattern", async (_, a) => {
 
 		if (r.canceled) return "Cancelled";
 
-		const p = JSON.parse(fs.readFileSync(r.filePaths[0], "utf8"));
-
-		if (
-			![4, 8].includes(p.mode) ||
-			!Number.isFinite(p.bpm) ||
-			p.bpm < 30 ||
-			p.bpm > 300 ||
-			!Array.isArray(p.steps) ||
-			p.steps.length !== p.mode ||
-			!p.steps.every((r) => Array.isArray(r) && r.length === 64 / p.mode && r.every((v) => typeof v === "boolean")) ||
-			!Array.isArray(p.colors) ||
-			p.colors.length !== 8 ||
-			!p.colors.every((c) => palette.some((x) => x.id === c))
-		) {
-			throw Error("Invalid pattern");
-		}
+		const p = readPattern(JSON.parse(fs.readFileSync(r.filePaths[0], "utf8")));
 
 		stop();
-
-		mode = p.mode;
-		steps = p.steps;
-		colors = p.colors;
-
-		syncPattern();
-
+		tracks = p.pages.flatMap((group, pageIndex) => group.map((track) => ({ ...track, page: pageIndex })));
+		pages = p.pages.map(() => []);
+		stepsPerBar = p.stepsPerBar;
+		page = 0;
+		rebuildLayout();
+		changeTracks();
 		setBpm(p.bpm);
-
-		render();
-		emit();
 
 		return "Loaded: " + p.name;
 	} catch (e) {
@@ -498,57 +588,74 @@ ipcMain.handle("pattern", async (_, a) => {
 });
 
 ipcMain.handle("action", (_, a) => {
+	const track = Number.isInteger(a.t) ? tracks[a.t] : undefined;
+
 	switch (a.type) {
 		case "pad":
-			toggle(a.t, a.s);
+			if (a.page === page && pages[page].some(({ t, offset }) =>
+				t === a.t && a.s >= offset && a.s < offset + gridSize)) {
+				toggle(a.t, a.s);
+			}
 			break;
-
+		case "page":
+			selectPage(a.value);
+			break;
 		case "play":
 			play();
 			break;
-
 		case "bpm":
-			if (Number.isFinite(a.value)) {
-				setBpm(a.value);
-			}
+			setBpm(a.value);
 			break;
-
-		case "mode":
-			if ([4, 8].includes(a.value) && mode !== a.value) {
-				stop();
-
-				mode = a.value;
-				steps = makeSteps();
-
-				syncPattern();
-
-				render();
-			}
+		case "add-page":
+			pages.push([]);
+			selectPage(pages.length - 1);
 			break;
-
+		case "add-track": {
+			if (a.page !== page || !fitsOnPage(page, gridSize)) break;
+			const nextPageTrack = tracks.findIndex((entry) => entry.page > page);
+			const position = nextPageTrack === -1 ? tracks.length : nextPageTrack;
+			tracks.splice(position, 0, makeTrack(tracks.length, page));
+			rebuildLayout();
+			changeTracks();
+			break;
+		}
+		case "remove-track":
+			if (!track || track.page !== page) break;
+			tracks.splice(a.t, 1);
+			rebuildLayout();
+			changeTracks();
+			break;
+		case "track-length":
+			if (!track || track.page !== page || !trackLengths.includes(a.value) ||
+				!fitsOnPage(track.page, a.value - track.steps.length)) {
+				emit();
+				break;
+			}
+			if (track.steps.length === a.value) break;
+			track.steps = Array.from({ length: a.value }, (_, step) => track.steps[step] ?? false);
+			rebuildLayout();
+			changeTracks();
+			break;
+		case "track-note":
+			if (!track || !isNote(a.value)) break;
+			track.note = a.value;
+			changeTracks();
+			break;
 		case "color":
-			if (Number.isInteger(a.t) && a.t >= 0 && a.t < mode && palette.some((c) => c.id === a.value)) {
-				colors[a.t] = a.value;
-
-				steps[a.t].forEach((_, s) => paint(a.t, s));
-			}
+			if (!track || !isColor(a.value)) break;
+			track.color = a.value;
+			renderController();
+			emit();
 			break;
-
 		case "clear":
-			steps = makeSteps();
-
-			syncPattern();
-
-			render();
-			silence();
+			for (const track of tracks) track.steps.fill(false);
+			changeTracks();
+			engine.silence();
 			break;
-
 		case "disconnect":
 			disconnectController();
 			break;
 	}
-
-	emit();
 });
 
 app.on("child-process-gone", (_, details) => {
@@ -567,9 +674,9 @@ app
 		log("Creating BrowserWindow");
 
 		win = new BrowserWindow({
-			width: 760,
+			width: 900,
 			height: 800,
-			minWidth: 480,
+			minWidth: 620,
 			minHeight: 560,
 			webPreferences: {
 				preload: path.join(__dirname, "preload.js"),
