@@ -278,6 +278,7 @@ function stop() {
 // APC Mini MIDI
 
 const velocityFader = 0x30;
+const padHoldThresholdMs = 250;
 const transportButton = 0x70;
 const playheadButton = 0x74;
 const colorsButton = 0x75;
@@ -351,9 +352,11 @@ function controllerPad(note, pressed) {
 		const held = heldPads.get(note);
 		if (!held) return;
 		heldPads.delete(note);
-		const { track, step, velocity, adjusted } = held;
+		const { track, step, velocity, adjusted, pressedAt } = held;
 		if (!adjusted) {
-			toggle(track, step);
+			const wasHeld = performance.now() - pressedAt >= padHoldThresholdMs;
+			if (wasHeld && track.steps[step]) emit();
+			else toggle(track, step);
 			return;
 		}
 		track.steps[step] = true;
@@ -368,7 +371,13 @@ function controllerPad(note, pressed) {
 	if (!lane) return;
 	const track = tracks[lane.t];
 	const step = lane.offset + note % gridSize;
-	heldPads.set(note, { track, step, velocity: track.stepVelocities[step] ?? track.velocity, adjusted: false });
+	heldPads.set(note, {
+		track,
+		step,
+		velocity: track.stepVelocities[step] ?? track.velocity,
+		adjusted: false,
+		pressedAt: performance.now(),
+	});
 	emit();
 }
 
