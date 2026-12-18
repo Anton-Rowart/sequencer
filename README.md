@@ -19,3 +19,6 @@ The panel in the app has the same arrow and preview controls. Hold Note or Drum 
 Each track starts at MIDI velocity 127. Use its **Vel** button to set the default velocity and reset any per-step overrides. Hold a pad and move fader 1 to set that step’s velocity. The popup shows the value while you hold the pad, and releasing an adjusted pad enables the step with that velocity. The grid displays the number on steps with custom velocity.
 
 **Save** and **Load** use JSON files and preserve the page layout, including empty pages, and all velocity settings. Patterns saved in the older 4×16 and 8×8 layouts keep their notes, steps, colors, tempo, and original steps per bar when loaded. The native engine uses Ableton Link for tempo and transport sync. Use `npm run build:native` after updating the native source, or `npm run dist` to build the app for the current OS.
+
+
+On APC mini mk2, the up and down arrows select tracks on the current page. The selection clears after the last track or five seconds of inactivity. Hold Shift and use the left and right arrows to change the selected track's variation. Moving right past the last variation creates an empty one. The track number shows the current variation after a second variation is created. Press Mute while a track is selected to toggle its sound and dim its pads. Variations and mute state are saved in the pattern.

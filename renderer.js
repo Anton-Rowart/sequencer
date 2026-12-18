@@ -79,7 +79,9 @@ function buildRow(index) {
 		const { t } = state.rows[index];
 		const track = state.tracks[t];
 		const value = Number(length.value);
-		if (track.steps.slice(value).some(Boolean) && !confirm("Shorten this track and discard steps beyond its new length?")) {
+		const patterns = track.variants.length ? track.variants : [track];
+		if (patterns.some((pattern) => pattern.steps.slice(value).some(Boolean)) &&
+			!confirm("Shorten this track and discard steps beyond its new length in all variations?")) {
 			length.value = track.steps.length;
 			return;
 		}
@@ -95,7 +97,9 @@ function buildRow(index) {
 	remove.className = "remove-track";
 	remove.onclick = () => {
 		const { t } = state.rows[index];
-		if (!state.tracks[t].steps.some(Boolean) || confirm(`Remove track ${t + 1} and its steps?`)) {
+		const track = state.tracks[t];
+		const patterns = track.variants.length ? track.variants : [track];
+		if (!patterns.some((pattern) => pattern.steps.some(Boolean)) || confirm(`Remove track ${t + 1} and all its variations?`)) {
 			action("remove-track", { t });
 		}
 	};
@@ -145,8 +149,21 @@ function renderPages() {
 	if (activeTab.offsetLeft < pages.scrollLeft) pages.scrollLeft = activeTab.offsetLeft;
 	const tabEnd = activeTab.offsetLeft + activeTab.offsetWidth;
 	if (tabEnd > pages.scrollLeft + pages.clientWidth) pages.scrollLeft = tabEnd - pages.clientWidth;
-	$("prevPage").disabled = state.page === 0;
-	$("nextPage").disabled = state.page >= state.pageCount - 1;
+	updateNavigation();
+}
+
+function updateNavigation() {
+	const selected = state.selectedTrack >= 0 ? state.tracks[state.selectedTrack] : null;
+	$("prevPage").disabled = state.shiftHeld ? !selected || selected.variantIndex === 0 : state.page === 0;
+	$("nextPage").disabled = state.shiftHeld ? !selected : state.page >= state.pageCount - 1;
+	$("prevPage").title = state.shiftHeld ? "Previous variation" : "Previous page";
+	$("nextPage").title = state.shiftHeld ? "Next variation" : "Next page";
+	$("prevPage").setAttribute("aria-label", $("prevPage").title);
+	$("nextPage").setAttribute("aria-label", $("nextPage").title);
+	$("muteTrack").disabled = !selected;
+	$("muteTrack").setAttribute("aria-pressed", String(Boolean(selected?.muted)));
+	$("shiftTrack").setAttribute("aria-pressed", String(state.shiftHeld));
+	$("upTrack").disabled = $("downTrack").disabled = state.rows.length === 0;
 }
 
 function disablePad(pad) {
@@ -164,6 +181,7 @@ function renderTracks() {
 	for (const [index, { row, title, color, length, note, velocity, remove, range, pads }] of rows.entries()) {
 		const lane = state.rows[index];
 		row.classList.toggle("empty", !lane);
+		if (!lane) row.classList.remove("selected", "muted");
 		row.classList.toggle("continuation", Boolean(lane?.offset));
 		if (!lane) {
 			pads.forEach(disablePad);
@@ -174,9 +192,14 @@ function renderTracks() {
 		const track = state.tracks[t];
 		const swatch = state.palette.find(({ id }) => id === track.color);
 		const trackLabel = `Track ${t + 1}`;
+		row.classList.toggle("selected", state.selectedTrack === t);
+		row.classList.toggle("muted", track.muted);
 		row.style.setProperty("--track-color", swatch.hex);
 		if (offset === 0) {
-			title.textContent = String(t + 1);
+			title.textContent = track.variants.length > 1 ? `${t + 1}·${track.variantIndex + 1}` : String(t + 1);
+			title.title = track.variants.length > 1
+				? `Track ${t + 1}, variation ${track.variantIndex + 1} of ${track.variants.length}`
+				: track.muted ? "Muted" : trackLabel;
 			color.title = swatch.name;
 			color.setAttribute("aria-label", `${trackLabel} color`);
 			length.setAttribute("aria-label", `${trackLabel} length`);
@@ -211,12 +234,13 @@ function renderTracks() {
 			pad.title = description;
 			pad.setAttribute("aria-pressed", String(track.steps[step]));
 			pad.classList.toggle("on", track.steps[step]);
-			pad.classList.toggle("preview", state.showColors);
+			pad.classList.toggle("preview", state.showColors || (state.selectedTrack === t && !state.shiftHeld));
 			pad.classList.toggle("cursor", state.showPlayhead &&
 				state.current >= 0 && state.current % track.steps.length === step);
 		}
 	}
 	leds.forEach((led, col) => led.classList.toggle("on", state.current >= 0 && state.current % gridSize === col));
+	updateNavigation();
 	$("notePreview").setAttribute("aria-pressed", String(state.showColors));
 	$("drumPreview").setAttribute("aria-pressed", String(state.showPlayhead));
 }
@@ -247,8 +271,12 @@ bindPreview("drumPreview", "playhead");
 
 $("addPage").onclick = () => action("add-page");
 $("addTrack").onclick = () => action("add-track", { page: state.page });
-$("prevPage").onclick = () => action("page", { value: state.page - 1 });
-$("nextPage").onclick = () => action("page", { value: state.page + 1 });
+$("upTrack").onclick = () => action("select-track", { direction: -1 });
+$("downTrack").onclick = () => action("select-track", { direction: 1 });
+$("muteTrack").onclick = () => action("mute-track");
+$("shiftTrack").onclick = () => action("shift", { pressed: !state.shiftHeld });
+$("prevPage").onclick = () => action("navigate", { direction: -1 });
+$("nextPage").onclick = () => action("navigate", { direction: 1 });
 $("colorClose").onclick = () => $("colorDialog").close();
 
 let bpm = 120,

@@ -90,6 +90,10 @@ let page = 0;
 const controllerPreview = { colors: false, playhead: false };
 const screenPreview = { colors: false, playhead: false };
 const heldPads = new Map();
+let selectedTrack = null;
+let selectionTimer = null;
+let shiftHeld = false;
+let screenShift = false;
 
 function makeTrack(index, pageIndex, length = 8) {
 	return {
@@ -99,6 +103,9 @@ function makeTrack(index, pageIndex, length = 8) {
 		steps: Array(length).fill(false),
 		velocity: defaultVelocity,
 		stepVelocities: Array(length).fill(null),
+		variants: [],
+		variantIndex: 0,
+		muted: false,
 	};
 }
 
@@ -120,13 +127,20 @@ function fitsOnPage(pageIndex, extraRows) {
 }
 
 function syncPattern() {
-	engine.setPattern(stepsPerBar, tracks.map(({ note, steps, velocity, stepVelocities }) => ({
+	engine.setPattern(stepsPerBar, tracks.map(({ note, steps, velocity, stepVelocities, muted }) => ({
 		note,
-		steps: steps.map((enabled, step) => enabled ? (stepVelocities[step] ?? velocity) : 0),
+		steps: steps.map((enabled, step) => enabled && !muted ? (stepVelocities[step] ?? velocity) : 0),
 	})));
 }
 
+function saveActiveVariant(track) {
+	if (track.variants.length) {
+		track.variants[track.variantIndex] = { steps: track.steps, stepVelocities: track.stepVelocities };
+	}
+}
+
 function changeTracks() {
+	for (const track of tracks) saveActiveVariant(track);
 	syncPattern();
 	renderController();
 	emit();
@@ -134,6 +148,7 @@ function changeTracks() {
 
 function selectPage(next) {
 	if (!Number.isInteger(next) || next < 0 || next >= pages.length || next === page) return;
+	clearSelection();
 	page = next;
 	renderController();
 	emit();
@@ -144,6 +159,8 @@ function emit() {
 		const held = velocityTarget();
 		win.webContents.send("state", {
 			tracks,
+			selectedTrack: tracks.indexOf(selectedTrack),
+			shiftHeld: shiftHeld || screenShift,
 			trackLengths,
 			page,
 			pageCount: pages.length,
@@ -289,6 +306,10 @@ const noteButton = 0x76;
 const previousButton = 0x6a;
 const nextButton = 0x6b;
 const firstTrackButton = 0x64;
+const upButton = 0x68;
+const downButton = 0x69;
+const muteButton = 0x72;
+const shiftButton = 0x7a;
 const ledValues = new Map();
 
 function setLed(status, note, value) {
@@ -312,9 +333,14 @@ function renderController() {
 			if (track && step < track.steps.length) {
 				const cursor = showPlayhead && playingStep >= 0 && playingStep % track.steps.length === step;
 				if (cursor) color = 3; // White in the APC palette.
-				else if (showColors || track.steps[step]) color = track.color;
+				else if (showColors || (selectedTrack === track && !shiftHeld && !screenShift) || track.steps[step]) color = track.color;
 			}
-			setLed(0x96, (gridSize - 1 - row) * gridSize + col, color);
+			const padNumber = (gridSize - 1 - row) * gridSize + col;
+			const dim = track?.muted;
+			const status = dim ? 0x92 : 0x96;
+			// Update both brightness channels so the LED cache follows the actual pad.
+			ledValues.delete((dim ? 0x96 : 0x92) * 128 + padNumber);
+			setLed(status, padNumber, color);
 		}
 	}
 
@@ -394,6 +420,70 @@ function setPreview(source, mode, pressed) {
 	emit();
 }
 
+function clearSelection() {
+	clearTimeout(selectionTimer);
+	selectedTrack = null;
+}
+
+function refreshSelection() {
+	clearTimeout(selectionTimer);
+	selectionTimer = setTimeout(() => {
+		clearSelection();
+		renderController();
+		emit();
+	}, 5000);
+}
+
+function selectTrack(direction) {
+	const visible = pages[page].filter(({ offset }) => offset === 0).map(({ t }) => tracks[t]);
+	const index = visible.indexOf(selectedTrack);
+	const next = index < 0 ? (direction > 0 ? 0 : visible.length - 1) : index + direction;
+	selectedTrack = visible[next] ?? null;
+	if (selectedTrack) refreshSelection();
+	else clearSelection();
+	renderController();
+	emit();
+}
+
+function switchVariant(direction) {
+	const track = selectedTrack;
+	if (!track) return;
+	cancelHeldPads(track);
+	if (!track.variants.length) {
+		track.variants.push({ steps: track.steps, stepVelocities: track.stepVelocities });
+	}
+	saveActiveVariant(track);
+	const next = track.variantIndex + direction;
+	if (next < 0) return;
+	if (next === track.variants.length) {
+		track.variants.push({
+			steps: Array(track.steps.length).fill(false),
+			stepVelocities: Array(track.steps.length).fill(null),
+		});
+	}
+	if (next >= track.variants.length) return;
+	track.variantIndex = next;
+	track.steps = track.variants[next].steps;
+	track.stepVelocities = track.variants[next].stepVelocities;
+	refreshSelection();
+	changeTracks();
+}
+
+function toggleMute() {
+	if (!selectedTrack) return;
+	selectedTrack.muted = !selectedTrack.muted;
+	refreshSelection();
+	changeTracks();
+}
+
+function navigateHorizontal(direction, shifted) {
+	if (shifted) {
+		if (selectedTrack) switchVariant(direction);
+	} else {
+		selectPage(page + direction);
+	}
+}
+
 function controllerMessage(_, [status, note, velocity]) {
 	if (status === 0xb0 && note === velocityFader) {
 		setHeldVelocity(Math.max(1, velocity));
@@ -405,6 +495,14 @@ function controllerMessage(_, [status, note, velocity]) {
 		controllerPad(note, pressed);
 		return;
 	}
+	if (note === shiftButton) {
+		shiftHeld = pressed;
+		if (pressed && selectedTrack) refreshSelection();
+		if (!pressed) clearSelection();
+		renderController();
+		emit();
+		return;
+	}
 	if (note === drumButton || note === noteButton) {
 		setPreview(controllerPreview, note === drumButton ? "playhead" : "colors", pressed);
 		return;
@@ -412,8 +510,11 @@ function controllerMessage(_, [status, note, velocity]) {
 	if (!pressed) return;
 
 	if (note === transportButton) play();
-	else if (note === previousButton) selectPage(page - 1);
-	else if (note === nextButton) selectPage(page + 1);
+	else if (note === upButton || note === downButton) selectTrack(note === downButton ? 1 : -1);
+	else if (note === muteButton) toggleMute();
+	else if (note === previousButton || note === nextButton) {
+		navigateHorizontal(note === nextButton ? 1 : -1, shiftHeld || screenShift);
+	}
 }
 
 function disconnectController() {
@@ -430,6 +531,8 @@ function disconnectController() {
 	mi = mo = null;
 	ledValues.clear();
 	heldPads.clear();
+	clearSelection();
+	shiftHeld = false;
 	controllerPreview.colors = controllerPreview.playhead = false;
 	emit();
 }
@@ -561,15 +664,23 @@ function hasTrackVelocities(track) {
 		track.stepVelocities.every((value, step) => value === null || (track.steps[step] && isVelocity(value)));
 }
 
+function hasVariants(track) {
+	return typeof track.muted === "boolean" && Array.isArray(track.variants) && track.variants.length > 0 &&
+		Number.isInteger(track.variantIndex) && track.variantIndex >= 0 && track.variantIndex < track.variants.length &&
+		track.variants.every((variant) => isStepArray(variant.steps, [track.steps.length]) &&
+			hasTrackVelocities({ ...variant, velocity: track.velocity }));
+}
+
 function readPattern(pattern) {
 	if (!Number.isFinite(pattern?.bpm) || pattern.bpm < 30 || pattern.bpm > 300) {
 		throw Error("Invalid pattern");
 	}
 
 	if ([8, 16].includes(pattern.stepsPerBar)) {
-		if ([3, 4].includes(pattern.version) && Array.isArray(pattern.pages) && pattern.pages.length &&
+		if ([3, 4, 5].includes(pattern.version) && Array.isArray(pattern.pages) && pattern.pages.length &&
 			pattern.pages.every((group) => Array.isArray(group) &&
-				group.every((track) => isTrack(track) && (pattern.version === 3 || hasTrackVelocities(track))) &&
+				group.every((track) => isTrack(track) && (pattern.version === 3 || hasTrackVelocities(track)) &&
+					(pattern.version !== 5 || hasVariants(track))) &&
 				group.reduce((total, track) => total + rowsForSteps(track.steps.length), 0) <= gridSize)) {
 			return pattern;
 		}
@@ -629,13 +740,14 @@ ipcMain.handle("pattern", async (_, a) => {
 				r.filePath,
 				JSON.stringify(
 					{
-						version: 4,
+						version: 5,
 						name,
 						bpm,
 						stepsPerBar,
 						pages: pages.map((rows) => rows.filter(({ offset }) => offset === 0).map(({ t }) => {
-							const { note, color, steps, velocity, stepVelocities } = tracks[t];
-							return { note, color, steps, velocity, stepVelocities };
+							const { note, color, steps, velocity, stepVelocities, variants, variantIndex, muted } = tracks[t];
+							return { note, color, steps, velocity, stepVelocities,
+								variants: variants.length ? variants : [{ steps, stepVelocities }], variantIndex, muted };
 						})),
 					},
 					null,
@@ -662,11 +774,17 @@ ipcMain.handle("pattern", async (_, a) => {
 
 		stop();
 		heldPads.clear();
-		tracks = p.pages.flatMap((group, pageIndex) => group.map(({ note, color, steps, velocity, stepVelocities }) => ({
-			note, color, steps, page: pageIndex,
-			velocity: p.version === 4 ? velocity : defaultVelocity,
-			stepVelocities: p.version === 4 ? stepVelocities : Array(steps.length).fill(null),
-		})));
+		clearSelection();
+		tracks = p.pages.flatMap((group, pageIndex) => group.map((saved) => {
+			const velocity = p.version >= 4 ? saved.velocity : defaultVelocity;
+			const steps = saved.steps;
+			const stepVelocities = p.version >= 4 ? saved.stepVelocities : Array(steps.length).fill(null);
+			const variants = p.version === 5 ? saved.variants : [];
+			const variantIndex = p.version === 5 ? saved.variantIndex : 0;
+			const active = variants.length ? variants[variantIndex] : { steps, stepVelocities };
+			return { note: saved.note, color: saved.color, page: pageIndex, velocity, variants,
+				variantIndex, muted: p.version === 5 ? saved.muted : false, ...active };
+		}));
 		pages = p.pages.map(() => []);
 		stepsPerBar = p.stepsPerBar;
 		page = 0;
@@ -696,6 +814,25 @@ ipcMain.handle("action", (_, a) => {
 		case "page":
 			selectPage(a.value);
 			break;
+		case "select-track":
+			if (a.direction === 1 || a.direction === -1) selectTrack(a.direction);
+			break;
+		case "mute-track":
+			toggleMute();
+			break;
+		case "shift":
+			if (typeof a.pressed !== "boolean") break;
+			screenShift = a.pressed;
+			if (screenShift && selectedTrack) refreshSelection();
+			if (!screenShift) clearSelection();
+			renderController();
+			emit();
+			break;
+		case "navigate":
+			if (a.direction === 1 || a.direction === -1) {
+				navigateHorizontal(a.direction, shiftHeld || screenShift);
+			}
+			break;
 		case "preview":
 			if ((a.mode === "colors" || a.mode === "playhead") && typeof a.pressed === "boolean") {
 				setPreview(screenPreview, a.mode, a.pressed);
@@ -723,6 +860,7 @@ ipcMain.handle("action", (_, a) => {
 		case "remove-track":
 			if (!track || track.page !== page) break;
 			cancelHeldPads(track);
+			if (selectedTrack === track) clearSelection();
 			tracks.splice(a.t, 1);
 			rebuildLayout();
 			changeTracks();
@@ -734,7 +872,15 @@ ipcMain.handle("action", (_, a) => {
 				break;
 			}
 			if (track.steps.length === a.value) break;
-			cancelHeldPads(track, a.value);
+			cancelHeldPads(track);
+			for (const variant of track.variants) {
+				variant.steps = Array.from({ length: a.value }, (_, step) => variant.steps[step] ?? false);
+				variant.stepVelocities = Array.from({ length: a.value }, (_, step) => variant.stepVelocities[step] ?? null);
+			}
+			if (track.variants.length) {
+				track.steps = track.variants[track.variantIndex].steps;
+				track.stepVelocities = track.variants[track.variantIndex].stepVelocities;
+			}
 			track.steps = Array.from({ length: a.value }, (_, step) => track.steps[step] ?? false);
 			track.stepVelocities = Array.from({ length: a.value }, (_, step) => track.stepVelocities[step] ?? null);
 			rebuildLayout();
@@ -745,6 +891,7 @@ ipcMain.handle("action", (_, a) => {
 			cancelHeldPads(track);
 			track.velocity = a.value;
 			track.stepVelocities.fill(null);
+			for (const variant of track.variants) variant.stepVelocities.fill(null);
 			changeTracks();
 			break;
 		case "held-velocity": {
@@ -768,6 +915,10 @@ ipcMain.handle("action", (_, a) => {
 			for (const track of tracks) {
 				track.steps.fill(false);
 				track.stepVelocities.fill(null);
+				for (const variant of track.variants) {
+					variant.steps.fill(false);
+					variant.stepVelocities.fill(null);
+				}
 			}
 			changeTracks();
 			engine.silence();

@@ -165,6 +165,9 @@
 				border-color: #a1e4d2;
 				color: #102820;
 			}
+			#muteTrack {
+				grid-row: 3;
+			}
 			#drumPreview {
 				grid-row: 6;
 			}
@@ -210,6 +213,14 @@
 				min-width: 0;
 				padding: 5px 2px;
 				font-size: 11px;
+			}
+			.track.selected .track-sidebar {
+				outline: 1px solid #9bd8cb;
+				outline-offset: 1px;
+				border-radius: 3px;
+			}
+			.track.muted .pad:not(:disabled) {
+				filter: brightness(.5);
 			}
 			.track-number {
 				color: #aaa;
@@ -274,9 +285,15 @@
 			.led:first-child {
 				grid-column: 2;
 			}
-			#prevPage, #nextPage {
+			#upTrack, #downTrack, #prevPage, #nextPage {
 				grid-row: 2;
 				font-size: 14px;
+			}
+			#upTrack {
+				grid-column: 6;
+			}
+			#downTrack {
+				grid-column: 7;
 			}
 			#prevPage {
 				grid-column: 8;
@@ -295,6 +312,11 @@
 				.track-controls {
 					grid-template-columns: 18px 17px 56px 55px 42px 18px;
 				}
+			}
+			#shiftTrack {
+				grid-column: 2;
+				grid-row: 2;
+				height: 28px;
 			}
 			#leds {
 				display: contents;
@@ -441,15 +463,19 @@
 				</div>
 				<div class="controller-body">
 					<div id="grid"></div>
-					<div class="controller-side" role="group" aria-label="Pad previews">
+					<div class="controller-side" role="group" aria-label="Track controls">
+						<button class="controller-key" id="muteTrack" aria-label="Mute selected track" aria-pressed="false" title="Mute selected track" disabled>Mute</button>
 						<button class="controller-key" id="drumPreview" aria-label="Drum, hold to show playhead" aria-pressed="false" title="Hold to show the playhead">Drum</button>
 						<button class="controller-key" id="notePreview" aria-label="Note, hold to show track colors" aria-pressed="false" title="Hold to show track colors">Note</button>
 					</div>
 					<div class="sequence-footer">
 						<div id="leds" aria-hidden="true"></div>
+						<button class="controller-key" id="upTrack" aria-label="Select previous track" title="Select previous track">▲</button>
+						<button class="controller-key" id="downTrack" aria-label="Select next track" title="Select next track">▼</button>
 						<button class="controller-key" id="prevPage" aria-label="Previous page" disabled>◀</button>
 						<button class="controller-key" id="nextPage" aria-label="Next page" disabled>▶</button>
 					</div>
+					<button class="controller-key" id="shiftTrack" aria-label="Shift for track variations" aria-pressed="false" title="Toggle Shift to switch track variations">Shift</button>
 				</div>
 			</section>
 			<p id="patternStatus"></p>
