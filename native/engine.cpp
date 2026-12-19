@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -39,7 +40,14 @@ static std::mutex engineMutex;
 struct Track {
     unsigned char note;
     std::vector<unsigned char> steps;
+    int id = 0;
 };
+struct PendingPattern {
+    int slot;
+    std::vector<unsigned char> steps;
+};
+static std::map<int, PendingPattern> pendingPatterns;
+static std::map<int, PendingPattern> appliedPatterns;
 
 static int stepsPerBar = 16;
 static constexpr int maxTrackLength = 64;
@@ -165,6 +173,16 @@ static void playbackLoop() {
 
                     if (!initialized || absoluteStep != lastAbsoluteStep) {
                         const auto step = std::max(0LL, absoluteStep - firstBarStep);
+
+                        if (step % stepsPerBar == 0) {
+                            for (auto& track : tracks) {
+                                auto pending = pendingPatterns.find(track.id);
+                                if (pending == pendingPatterns.end()) continue;
+                                track.steps = pending->second.steps;
+                                appliedPatterns[track.id] = pending->second;
+                            }
+                            pendingPatterns.clear();
+                        }
 
                         silence();
                         std::array<unsigned char, 128> velocities{};
@@ -437,6 +455,8 @@ Napi::Value SetPattern(const Napi::CallbackInfo& info) {
         }
 
         Track nextTrack{static_cast<unsigned char>(note), {}};
+        auto idValue = track.Get("id");
+        if (idValue.IsNumber()) nextTrack.id = idValue.As<Napi::Number>().Int32Value();
         nextTrack.steps.reserve(length);
         for (uint32_t step = 0; step < length; ++step) {
             const auto value = row.Get(step);
@@ -457,10 +477,78 @@ Napi::Value SetPattern(const Napi::CallbackInfo& info) {
     {
         std::lock_guard<std::mutex> lock(engineMutex);
         stepsPerBar = static_cast<int>(resolution);
+        for (auto& track : nextTracks) {
+            auto applied = appliedPatterns.find(track.id);
+            if (track.id != 0 && applied != appliedPatterns.end()) {
+                track.steps = applied->second.steps;
+            }
+        }
+        for (auto it = pendingPatterns.begin(); it != pendingPatterns.end();) {
+            const bool exists = std::any_of(nextTracks.begin(), nextTracks.end(),
+                [id = it->first](const Track& track) { return track.id == id; });
+            if (!exists) it = pendingPatterns.erase(it);
+            else ++it;
+        }
         tracks = std::move(nextTracks);
     }
 
     return info.Env().Undefined();
+}
+
+Napi::Value QueuePattern(const Napi::CallbackInfo& info) {
+    if (info.Length() < 3 || !info[0].IsNumber() || !info[1].IsNumber() || !info[2].IsArray()) {
+        Napi::TypeError::New(info.Env(), "Invalid queued pattern").ThrowAsJavaScriptException();
+        return info.Env().Undefined();
+    }
+    const int id = info[0].As<Napi::Number>().Int32Value();
+    const int slot = info[1].As<Napi::Number>().Int32Value();
+    auto row = info[2].As<Napi::Array>();
+    if (id <= 0 || slot < 0 || slot >= 8 || row.Length() == 0 || row.Length() > 64) {
+        Napi::TypeError::New(info.Env(), "Invalid queued pattern").ThrowAsJavaScriptException();
+        return info.Env().Undefined();
+    }
+    std::vector<unsigned char> steps;
+    for (uint32_t i = 0; i < row.Length(); ++i) {
+        auto value = row.Get(i);
+        if (!value.IsNumber()) {
+            Napi::TypeError::New(info.Env(), "Invalid queued velocity").ThrowAsJavaScriptException();
+            return info.Env().Undefined();
+        }
+        double velocity = value.As<Napi::Number>().DoubleValue();
+        if (!(velocity >= 0 && velocity <= 127 && std::floor(velocity) == velocity)) {
+            Napi::TypeError::New(info.Env(), "Invalid queued velocity").ThrowAsJavaScriptException();
+            return info.Env().Undefined();
+        }
+        steps.push_back(static_cast<unsigned char>(velocity));
+    }
+    std::lock_guard<std::mutex> lock(engineMutex);
+    const auto applied = appliedPatterns.find(id);
+    if (applied != appliedPatterns.end() && applied->second.slot == slot) {
+        return info.Env().Undefined();
+    }
+    pendingPatterns[id] = {slot, std::move(steps)};
+    return info.Env().Undefined();
+}
+
+Napi::Value CancelQueuedPattern(const Napi::CallbackInfo& info) {
+    const int id = info[0].As<Napi::Number>().Int32Value();
+    std::lock_guard<std::mutex> lock(engineMutex);
+    pendingPatterns.erase(id);
+    return info.Env().Undefined();
+}
+
+Napi::Array TakeAppliedPatterns(const Napi::CallbackInfo& info) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    auto result = Napi::Array::New(info.Env(), appliedPatterns.size());
+    uint32_t index = 0;
+    for (const auto& item : appliedPatterns) {
+        auto entry = Napi::Object::New(info.Env());
+        entry.Set("id", Napi::Number::New(info.Env(), item.first));
+        entry.Set("slot", Napi::Number::New(info.Env(), item.second.slot));
+        result.Set(index++, entry);
+    }
+    appliedPatterns.clear();
+    return result;
 }
 
 // MIDI port API
@@ -641,6 +729,9 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     exports.Set("shutdown", Napi::Function::New(env, Shutdown));
     exports.Set("getCurrentStep", Napi::Function::New(env, GetCurrentStep));
     exports.Set("setPattern", Napi::Function::New(env, SetPattern));
+    exports.Set("queuePattern", Napi::Function::New(env, QueuePattern));
+    exports.Set("cancelQueuedPattern", Napi::Function::New(env, CancelQueuedPattern));
+    exports.Set("takeAppliedPatterns", Napi::Function::New(env, TakeAppliedPatterns));
 
     exports.Set("openMidiPort", Napi::Function::New(env, OpenMidiPort));
     exports.Set("closeMidiPort", Napi::Function::New(env, CloseMidiPort));

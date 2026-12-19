@@ -272,6 +272,27 @@
 				color: #171819;
 				text-shadow: none;
 			}
+			.pad.pattern-active {
+				background: #8c35ff;
+				border-color: #bc8aff;
+				color: white;
+			}
+			.pad.pattern-saved, .pad.pattern-free, .pad.pattern-continuation:disabled {
+				background: var(--track-color);
+				border-color: var(--track-color);
+				color: white;
+				text-shadow: 0 1px 3px #000;
+			}
+			.pad.pattern-free {
+				filter: brightness(.5);
+			}
+			.pad.pattern-continuation:disabled {
+				opacity: .5;
+			}
+			.pad.pattern-pending {
+				outline: 2px solid white;
+				outline-offset: -3px;
+			}
 			.pad.cursor {
 				background: #fff;
 				border-color: #fff;
@@ -312,11 +333,6 @@
 				.track-controls {
 					grid-template-columns: 18px 17px 56px 55px 42px 18px;
 				}
-			}
-			#shiftTrack {
-				grid-column: 2;
-				grid-row: 2;
-				height: 28px;
 			}
 			#leds {
 				display: contents;
@@ -466,7 +482,7 @@
 					<div class="controller-side" role="group" aria-label="Track controls">
 						<button class="controller-key" id="muteTrack" aria-label="Mute selected track" aria-pressed="false" title="Mute selected track" disabled>Mute</button>
 						<button class="controller-key" id="drumPreview" aria-label="Drum, hold to show playhead" aria-pressed="false" title="Hold to show the playhead">Drum</button>
-						<button class="controller-key" id="notePreview" aria-label="Note, hold to show track colors" aria-pressed="false" title="Hold to show track colors">Note</button>
+						<button class="controller-key" id="notePreview" aria-label="Note, select patterns" aria-pressed="false" title="Select patterns">Note</button>
 					</div>
 					<div class="sequence-footer">
 						<div id="leds" aria-hidden="true"></div>
@@ -475,7 +491,6 @@
 						<button class="controller-key" id="prevPage" aria-label="Previous page" disabled>◀</button>
 						<button class="controller-key" id="nextPage" aria-label="Next page" disabled>▶</button>
 					</div>
-					<button class="controller-key" id="shiftTrack" aria-label="Shift for track variations" aria-pressed="false" title="Toggle Shift to switch track variations">Shift</button>
 				</div>
 			</section>
 			<p id="patternStatus"></p>
