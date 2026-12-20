@@ -1,0 +1,67 @@
+name: Build VST3 for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'vst3/**'
+      - '.github/workflows/build-vst3-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Download JUCE
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 8.0.9 https://github.com/juce-framework/JUCE.git JUCE
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download JUCE' }
+
+      - name: Configure Windows x64 build
+        shell: pwsh
+        run: |
+          cmake -S vst3 -B vst3-build -A x64 "-DJUCE_DIR=$env:GITHUB_WORKSPACE/JUCE"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
+
+      - name: Build VST3
+        shell: pwsh
+        run: |
+          cmake --build vst3-build --config Release --target LavSequencer_VST3 --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'VST3 build failed' }
+
+      - name: Package Windows VST3
+        shell: pwsh
+        run: |
+          $plugin = 'vst3-build/LavSequencer_artefacts/Release/VST3/LAV Sequencer.vst3'
+          $binary = Join-Path $plugin 'Contents/x86_64-win/LAV Sequencer.vst3'
+          if (!(Test-Path -LiteralPath $binary -PathType Leaf)) {
+            throw "Windows x64 VST3 binary missing: $binary"
+          }
+          $stream = [System.IO.File]::OpenRead($binary)
+          try {
+            $reader = [System.IO.BinaryReader]::new($stream)
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Invalid Windows executable' }
+            $stream.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $offset = $reader.ReadUInt32()
+            $stream.Seek($offset, [System.IO.SeekOrigin]::Begin) | Out-Null
+            if ($reader.ReadUInt32() -ne 0x00004550 -or $reader.ReadUInt16() -ne 0x8664) {
+              throw 'Plugin is not a Windows x64 PE binary'
+            }
+          } finally {
+            $stream.Dispose()
+          }
+          Compress-Archive -LiteralPath $plugin -DestinationPath 'LAV-Sequencer-VST3-Windows-x64.zip'
+
+      - name: Upload Windows VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAV-Sequencer-VST3-Windows-x64
+          path: LAV-Sequencer-VST3-Windows-x64.zip
+          if-no-files-found: error
