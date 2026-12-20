@@ -1,24 +1,18 @@
-# LAV Sequencer VST3 prototype
+# LAV Sequencer VST3
 
-This is an early prototype for testing the VST3 host connection. It contains an 8-by-8 step grid with fixed drum notes and velocity 127. It follows the host transport and tempo, sends MIDI notes to the host, and saves the grid in the host project.
+The VST3 uses the standalone sequencer's interface and Ableton Link transport. MIDI notes go to the host. APC mini mk2 input and output can be selected in Settings.
 
-The prototype does not yet include APC mini control or LED feedback, the standalone application's track and pattern features, import/export of its JSON files, or Windows build verification.
+Projects save their tracks and patterns in the DAW session. The Save and Load buttons use the standalone application's JSON pattern format. The Windows interface requires Microsoft Edge WebView2 Runtime.
 
 ## Build
 
-Use CMake 3.22 or newer, JUCE 8.0.9 and a C++17 compiler. For example, with JUCE checked out alongside this project:
+Install CMake 3.22 or newer and use JUCE 8.0.9. Initialise the repository submodules recursively to obtain Ableton Link and Asio, then run:
 
 ```sh
 cmake -S vst3 -B build-vst3 -DJUCE_DIR=/path/to/JUCE -DCMAKE_BUILD_TYPE=Release
 cmake --build build-vst3 --config Release --target LavSequencer_VST3
 ```
 
-JUCE is licensed under AGPLv3 or a commercial licence. Review its licence before distributing a build.
+On Windows, install the Microsoft.Web.WebView2 NuGet package and provide its parent directory through `JUCE_WEBVIEW2_PACKAGE_LOCATION`. The GitHub Actions workflow builds the Windows x64 plugin and runs the platform-independent model and pattern tests.
 
-To check host timing and state serialization:
-
-```sh
-cmake --build build-vst3 --config Release --target LavSmoke
-```
-
-Run the resulting LavSmoke executable from its build directory.
+JUCE is licensed under AGPLv3 or a commercial licence. Ableton Link is licensed under GPLv2-or-later or a proprietary licence. Review the relevant licence terms before distributing a build.

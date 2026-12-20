@@ -18,6 +18,18 @@ jobs:
       - name: Check out project
         uses: actions/checkout@v4
 
+        with:
+          submodules: recursive
+
+      - name: Set up NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Download WebView2 SDK
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.1901.177 -OutputDirectory packages -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download WebView2 SDK' }
+
       - name: Download JUCE
         shell: pwsh
         run: |
@@ -27,7 +39,7 @@ jobs:
       - name: Configure Windows x64 build
         shell: pwsh
         run: |
-          cmake -S vst3 -B vst3-build -A x64 "-DJUCE_DIR=$env:GITHUB_WORKSPACE/JUCE"
+          cmake -S vst3 -B vst3-build -A x64 "-DJUCE_DIR=$env:GITHUB_WORKSPACE/JUCE" "-DLINK_DIR=$env:GITHUB_WORKSPACE/vendor/link" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/packages"
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
 
       - name: Build VST3
@@ -35,6 +47,16 @@ jobs:
         run: |
           cmake --build vst3-build --config Release --target LavSequencer_VST3 --parallel
           if ($LASTEXITCODE -ne 0) { throw 'VST3 build failed' }
+
+      - name: Test pattern serialization and sequencer model
+        shell: pwsh
+        run: |
+          cmake --build vst3-build --config Release --target LavPatternTest LavModelTest --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build sequencer tests' }
+          & 'vst3-build/LavPatternTest_artefacts/Release/LavPatternTest.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Pattern test failed' }
+          & 'vst3-build/Release/LavModelTest.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Sequencer model test failed' }
 
       - name: Package Windows VST3
         shell: pwsh
