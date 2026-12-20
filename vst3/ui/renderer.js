@@ -304,6 +304,7 @@ window.api.state((next) => {
 	}
 	const pageChanged = state?.page !== next.page || state?.pageCount !== next.pageCount;
 	state = next;
+	$("ledBridge").checked = !!state.ledBridge;
 	if (pageChanged) renderPages();
 	renderTracks();
 	renderHeldVelocity();
@@ -360,6 +361,7 @@ $("settings").onclick = () => {
 };
 $("close").onclick = () => $("ports").close();
 $("refresh").onclick = refresh;
+$("ledBridge").onchange = (e) => action("led-bridge", { value: e.target.checked });
 $("connect").onclick = async () => {
 	$("status").textContent = await window.api.connect({ input: Number($("ins").value), output: Number($("outs").value) });
 };

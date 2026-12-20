@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LavSequencer VERSION 0.2.0)
+project(LavSequencer VERSION 0.3.0)
 set(CMAKE_CXX_STANDARD 17)
 if(NOT DEFINED JUCE_DIR)
   message(FATAL_ERROR "Set JUCE_DIR to a JUCE 8.0.9 checkout")
@@ -33,5 +33,5 @@ add_executable(LavModelTest model-check.cpp)
 
 juce_add_console_app(LavHostTest PRODUCT_NAME "LAV host test")
 target_sources(LavHostTest PRIVATE HostTest.cpp)
-target_compile_definitions(LavHostTest PRIVATE JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+target_compile_definitions(LavHostTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
 target_link_libraries(LavHostTest PRIVATE LavSequencer juce::juce_audio_utils)

@@ -13,6 +13,16 @@ Projects save their tracks and patterns in the DAW session. The Save and Load bu
 
 The plugin consumes incoming MIDI instead of forwarding controller messages. If direct controller input is selected as a fallback, host input is ignored to avoid duplicate commands. A physical controller and Live are needed to verify this routing on the target system.
 
+## Experimental DAW pad-light bridge
+
+This prototype uses two instances of this plugin in the same host process. It is intended to test pad lighting without directly opening the APC output. It has not been tested with Ableton Live or physical APC hardware.
+
+1. On the main LAV instance, leave the experimental bridge option unchecked. Route APC input to the main instance as described above, and keep your existing instrument MIDI route. Set controller output to None.
+2. Create a second MIDI track, load a second LAV instance, open Settings and enable **Experimental: this instance sends pad lights to DAW**. This instance emits pad-light events instead of sequencer notes; leave it monitored/active even when the transport is stopped.
+3. On a third MIDI track, set **MIDI From** to the second LAV track and select the LAV plugin as the lower source. Set Monitor to In, set MIDI To to the APC's first output, and select channel 7. Keep this path separate from the instrument track. Enable the APC output's Track setting in Live.
+
+Limitations: only the 8x8 pads are sent; the side and bottom button LEDs are not yet supported. Dim colors are approximated with the APC's dark palette because Live can collapse MIDI channels. VST/Live may convert zero-velocity Note On into Note Off, so switching lights off may not work on the real controller. Live may pause processing while stopped; plugin sandboxing in separate processes prevents the two instances sharing state. The bridge supports a single main LAV instance per host process and is experimental, not a replacement for hardware testing.
+
 ## Build
 
 Install CMake 3.22 or newer and use JUCE 8.0.9. Then run:

@@ -9,12 +9,21 @@
 #include <atomic>
 #include <cmath>
 
+// An experimental in-process bridge separates LED events from musical MIDI.
+// The host must load both instances in the same plugin process.
+struct SharedLedState {
+    std::array<std::atomic<int>, 64> pads{};
+    std::atomic<unsigned> revision{0};
+};
+static SharedLedState sharedLeds;
+
 class Sequencer final : public juce::AudioProcessor,
                         private juce::MidiInputCallback,
                         private juce::AsyncUpdater,
                         private juce::Timer {
 public:
     std::atomic<long long> current{-1};
+    std::atomic<bool> ledBridge{false};
     std::mutex modelMutex;
     lav::Project project;
     lav::Controller controller{project};
@@ -50,6 +59,7 @@ public:
         }
         publish();
         ledCache.fill(-1);
+        bridgeCache.fill(-1);
         startTimerHz(30);
     }
 
@@ -78,6 +88,11 @@ public:
     bool linkPlaying() const { return hostPlaying.load(); }
     void handleAction(const juce::var& action) {
         const auto type = action.getProperty("type", {}).toString();
+        if (type == "led-bridge") {
+            ledBridge.store(static_cast<bool>(action.getProperty("value", false)));
+            bridgeReset.fetch_add(1);
+            return;
+        }
         if (type == "disconnect") { disconnectController(); return; }
 
         {
@@ -358,7 +373,7 @@ public:
     }
 
     void renderController() {
-        if (!midiOutput) return;
+        if (ledBridge.load()) return;
         std::array<lav::PadLed, 64> pads;
         bool noteView, drumView;
         {
@@ -375,10 +390,13 @@ public:
             auto led = pads[static_cast<std::size_t>(pad)];
             int channel = led.brightness == 50 ? 3 : 7;
             int encoded = channel * 128 + led.color;
-            if (ledCache[static_cast<std::size_t>(pad)] == encoded) continue;
+            sharedLeds.pads[static_cast<std::size_t>(pad)].store(encoded, std::memory_order_relaxed);
+            if (!midiOutput || ledCache[static_cast<std::size_t>(pad)] == encoded) continue;
             ledCache[static_cast<std::size_t>(pad)] = encoded;
             midiOutput->sendMessageNow(juce::MidiMessage::noteOn(channel, pad, static_cast<juce::uint8>(led.color)));
         }
+        sharedLeds.revision.fetch_add(1, std::memory_order_release);
+        if (!midiOutput) return;
         for (int column = 0; column < 8; ++column) {
             const int value = current.load() >= 0 && current.load() % 8 == column ? 1 : 0;
             sendButtonLed(100 + column, value);
@@ -413,6 +431,32 @@ public:
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override {
         juce::ScopedNoDenormals noDenormals;
         audio.clear();
+        if (ledBridge.load()) {
+            // A separate MIDI stream keeps LED notes away from the drum instrument.
+            midi.clear();
+            const auto reset = bridgeReset.load();
+            if (reset != seenBridgeReset) { bridgeCache.fill(-1); seenBridgeReset = reset; }
+            if (sharedLeds.revision.load(std::memory_order_acquire) != 0) {
+                for (int pad = 0; pad < 64; ++pad) {
+                    const int encoded = sharedLeds.pads[static_cast<std::size_t>(pad)].load(std::memory_order_relaxed);
+                    if (bridgeCache[static_cast<std::size_t>(pad)] == encoded) continue;
+                    bridgeCache[static_cast<std::size_t>(pad)] = encoded;
+                    int color = encoded % 128;
+                    // Live may collapse MIDI channels. Approximate dim colors using
+                    // the controller's built-in dark palette, on a fixed channel.
+                    if (encoded / 128 == 3 && color != 0) {
+                        switch (color) {
+                            case 5: color = 6; break; case 9: color = 10; break;
+                            case 13: color = 14; break; case 21: color = 22; break;
+                            case 37: color = 38; break; case 45: color = 46; break;
+                            case 53: color = 54; break; case 57: color = 58; break;
+                        }
+                    }
+                    midi.addEvent(juce::MidiMessage::noteOn(7, pad, static_cast<juce::uint8>(color)), 0);
+                }
+            }
+            return;
+        }
         // Controller messages arrive through the host. Consume them rather than
         // forwarding them to the instrument along with the generated notes.
         if (!directInput.load()) {
@@ -483,14 +527,20 @@ public:
     }
 
     void getStateInformation(juce::MemoryBlock& dest) override {
-        const auto text = juce::JSON::toString(exportPattern());
+        auto state = exportPattern();
+        if (auto* object = state.getDynamicObject()) object->setProperty("ledBridge", ledBridge.load());
+        const auto text = juce::JSON::toString(state);
         dest.replaceAll(text.toRawUTF8(), text.getNumBytesAsUTF8());
     }
 
     void setStateInformation(const void* data, int size) override {
         if (data == nullptr || size <= 0) return;
         auto value = juce::JSON::parse(juce::String::fromUTF8(static_cast<const char*>(data), size));
-        if (importPattern(value)) return;
+        if (importPattern(value)) {
+            ledBridge.store(static_cast<bool>(value.getProperty("ledBridge", false)));
+            bridgeReset.fetch_add(1);
+            return;
+        }
         auto root = getXmlFromBinary(data, size);
         if (!root || !root->hasTagName("LAV")) return;
         lav::Project imported;
@@ -518,6 +568,9 @@ private:
     std::atomic<double> hostTempo{120.0};
     std::atomic<bool> hostPlaying{false};
     std::atomic<bool> directInput{false};
+    std::atomic<unsigned> bridgeReset{0};
+    unsigned seenBridgeReset = 0;
+    std::array<int, 64> bridgeCache{};
     bool wasPlaying = false;
     double expectedBeat = 0.0;
     std::unique_ptr<juce::MidiInput> midiInput;
@@ -724,7 +777,8 @@ private:
         state->setProperty("running", sequencer.linkPlaying());
         state->setProperty("bpm", sequencer.linkTempo());
         state->setProperty("current", static_cast<double>(sequencer.current.load()));
-        state->setProperty("version", "0.2.0");
+        state->setProperty("ledBridge", sequencer.ledBridge.load());
+        state->setProperty("version", "0.3.0-experimental");
         browser->emitEventIfBrowserIsVisible("state", juce::var(state.release()));
     }
 
