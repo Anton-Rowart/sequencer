@@ -296,91 +296,7 @@ $("prevPage").onclick = () => action("navigate", { direction: -1 });
 $("nextPage").onclick = () => action("navigate", { direction: 1 });
 $("colorClose").onclick = () => $("colorDialog").close();
 
-let bpm = 120,
-	drag = null;
-const shapes = [
-	"5,2 25,2 29,5 25,8 5,8 1,5",
-	"26,9 30,6 33,10 33,20 29,23 26,19",
-	"26,28 29,25 33,29 33,39 30,43 26,39",
-	"5,40 25,40 29,44 25,47 5,47 1,44",
-	"0,29 4,25 7,28 7,39 3,43 0,39",
-	"0,10 3,6 7,9 7,19 4,23 0,20",
-	"5,21 25,21 29,24 25,27 5,27 1,24",
-];
-const masks = ["abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg"];
-function draw() {
-	$("digits").innerHTML = String(bpm)
-		.padStart(3, " ")
-		.split("")
-		.map(
-			(n, i) =>
-				`<g transform="translate(${i * 35},0) scale(.95,1)">${shapes.map((p, j) => `<polygon points="${p}" fill="${(masks[n] || "").includes("abcdefg"[j]) ? "#ff4545" : "#411919"}"/>`).join("")}</g>`,
-		)
-		.join("");
-}
-function setBpm(v) {
-	bpm = Math.max(30, Math.min(300, Math.round(Number(v) || 120)));
-	draw();
-	action("bpm", { value: bpm });
-}
-function edit() {
-	const input = $("bpm");
-	input.hidden = false;
-	input.value = bpm;
-	input.focus();
-	input.select();
-}
-$("tempo").addEventListener("pointerdown", (e) => {
-	if (e.target === $("bpm") || e.button !== 0) return;
-	drag = { y: e.clientY, start: bpm, moved: false };
-	$("tempo").setPointerCapture(e.pointerId);
-});
-$("tempo").addEventListener("pointermove", (e) => {
-	if (!drag) return;
-	const delta = drag.y - e.clientY;
-	if (Math.abs(delta) > 3) drag.moved = true;
-	if (drag.moved) setBpm(drag.start + Math.round(delta / 2));
-});
-$("tempo").addEventListener("pointerup", () => {
-	if (!drag) return;
-	const moved = drag.moved;
-	drag = null;
-	if (!moved) edit();
-});
-$("tempo").addEventListener("pointercancel", () => {
-	drag = null;
-});
-$("tempo").addEventListener("keydown", (e) => {
-	if (e.target === $("bpm")) return;
-	if (e.key === "Enter" || e.key === " ") {
-		e.preventDefault();
-		edit();
-	}
-	if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-		e.preventDefault();
-		setBpm(bpm + (e.key === "ArrowUp" ? 1 : -1));
-	}
-});
-$("bpm").addEventListener("blur", () => {
-	if (!$("bpm").hidden) {
-		setBpm($("bpm").value);
-		$("bpm").hidden = true;
-	}
-});
-$("bpm").addEventListener("keydown", (e) => {
-	if (e.key === "Enter") $("bpm").blur();
-	if (e.key === "Escape") {
-		$("bpm").value = bpm;
-		$("bpm").blur();
-	}
-});
-draw();
 window.api.state((next) => {
-	const tempo = Math.round(next.bpm);
-	if (!drag && $("bpm").hidden && bpm !== tempo) {
-		bpm = tempo;
-		draw();
-	}
 	if (!state) {
 		for (const { length } of rows) {
 			length.append(...next.trackLengths.map((n) => new Option(`${n} ${n === 1 ? "step" : "steps"}`, n)));
@@ -391,10 +307,6 @@ window.api.state((next) => {
 	if (pageChanged) renderPages();
 	renderTracks();
 	renderHeldVelocity();
-	const playLabel = state.running ? "Stop" : "Play";
-	$("play").textContent = state.running ? "■" : "▶";
-	$("play").setAttribute("aria-label", playLabel);
-	$("play").title = playLabel;
 	$("version").textContent = `v${state.version}`;
 });
 $("save").onclick = () => {
@@ -424,7 +336,6 @@ for (const [id, type] of [
 window.api.error((s) => {
 	$("patternStatus").textContent = s;
 });
-$("play").onclick = () => action("play");
 $("clear").onclick = () => action("clear");
 async function refresh() {
 	try {
@@ -434,7 +345,7 @@ async function refresh() {
 			["outs", p.outputs],
 		]) {
 			const old = $(id).selectedOptions[0]?.text;
-			$(id).replaceChildren(new Option("None", -1), ...list.map((n, i) => new Option(n, i)));
+			$(id).replaceChildren(new Option(id === "ins" ? "From DAW (recommended)" : "None", -1), ...list.map((n, i) => new Option(n, i)));
 			const index = list.indexOf(old);
 			$(id).value = index >= 0 ? String(index) : "-1";
 		}

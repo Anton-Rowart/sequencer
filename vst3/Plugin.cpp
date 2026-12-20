@@ -1,5 +1,4 @@
 #include <juce_audio_utils/juce_audio_utils.h>
-#include <ableton/Link.hpp>
 #include <BinaryData.h>
 #include "SequencerModel.h"
 #include "PatternIO.h"
@@ -38,11 +37,8 @@ public:
     std::uint64_t heldOrder = 0;
     std::atomic<int> stepsPerBar{16};
 
-    Sequencer() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)), link(120.0) {
-#if !defined(LAV_TEST_ISOLATED)
-        link.enable(true);
-        link.enableStartStopSync(true);
-#endif
+    Sequencer() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
+        midiEvents.reserve(256);
         const int notes[] = {36, 38, 42, 46, 39, 45, 37, 56};
         const int colors[] = {5, 9, 13, 21, 37, 45, 57};
         for (int i = 0; i < 4; ++i) {
@@ -77,33 +73,11 @@ public:
         stopTimer();
         disconnectController();
         cancelPendingUpdate();
-        link.enableStartStopSync(false);
-        link.enable(false);
     }
-    double linkTempo() {
-        return link.captureAppSessionState().tempo();
-    }
-    bool linkPlaying() {
-        return link.captureAppSessionState().isPlaying();
-    }
-    void setTempo(double bpm) {
-        if (bpm < 30 || bpm > 300 || !std::isfinite(bpm)) return;
-        auto session = link.captureAppSessionState();
-        session.setTempo(bpm, link.clock().micros());
-        link.commitAppSessionState(session);
-    }
-    void togglePlaying() {
-        auto session = link.captureAppSessionState();
-        auto now = link.clock().micros();
-        const bool playing = !session.isPlaying();
-        session.setIsPlaying(playing, now);
-        if (playing) session.requestBeatAtStartPlayingTime(0.0, 4.0);
-        link.commitAppSessionState(session);
-    }
+    double linkTempo() const { return hostTempo.load(); }
+    bool linkPlaying() const { return hostPlaying.load(); }
     void handleAction(const juce::var& action) {
         const auto type = action.getProperty("type", {}).toString();
-        if (type == "play") { togglePlaying(); return; }
-        if (type == "bpm") { setTempo(static_cast<double>(action.getProperty("value", 120))); return; }
         if (type == "disconnect") { disconnectController(); return; }
 
         {
@@ -226,12 +200,14 @@ public:
         }
         ledCache.fill(-1);
         buttonCache.fill(-1);
+        directInput.store(midiInput != nullptr);
         if (midiInput) midiInput->start();
         renderController();
         return "Controller connected";
     }
 
     void disconnectController() {
+        directInput.store(false);
         if (midiInput) { midiInput->stop(); midiInput.reset(); }
         if (midiOutput) {
             for (int pad = 0; pad < 64; ++pad)
@@ -352,8 +328,7 @@ public:
         }
         if (!pressed) return;
         auto action = std::make_unique<juce::DynamicObject>();
-        if (note == 0x70) action->setProperty("type", "play");
-        else if (note == 0x72) action->setProperty("type", "mute-track");
+        if (note == 0x72) action->setProperty("type", "mute-track");
         else if (note == 0x68 || note == 0x69) {
             action->setProperty("type", "select-track");
             action->setProperty("direction", note == 0x69 ? 1 : -1);
@@ -430,7 +405,7 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
-    void prepareToPlay(double rate, int) override { sampleRate = rate; scheduler = lav::Scheduler{}; current = -1; }
+    void prepareToPlay(double rate, int) override { sampleRate = rate; scheduler = lav::Scheduler{}; wasPlaying = false; current = -1; }
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         return layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
@@ -438,22 +413,49 @@ public:
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override {
         juce::ScopedNoDenormals noDenormals;
         audio.clear();
-        auto session = link.captureAudioSessionState();
-        const auto now = link.clock().micros();
+        // Controller messages arrive through the host. Consume them rather than
+        // forwarding them to the instrument along with the generated notes.
+        if (!directInput.load()) {
+            bool queued = false;
+            std::unique_lock<std::mutex> lock(midiEventsMutex, std::try_to_lock);
+            if (lock.owns_lock()) {
+                for (const auto metadata : midi) {
+                    const auto message = metadata.getMessage();
+                    if (message.getRawDataSize() >= 3 && midiEvents.size() < 256) {
+                        const auto* bytes = message.getRawData();
+                        midiEvents.push_back({bytes[0], bytes[1], bytes[2]});
+                        queued = true;
+                    }
+                }
+            }
+            if (queued) triggerAsyncUpdate();
+        }
+        midi.clear();
         auto emit = [&](int note, int velocity, int sample) {
             midi.addEvent(velocity ? juce::MidiMessage::noteOn(10, note, static_cast<juce::uint8>(velocity))
                                    : juce::MidiMessage::noteOff(10, note), sample);
         };
-        if (!session.isPlaying() || now < session.timeForIsPlaying()) {
+        auto* playhead = getPlayHead();
+        auto position = playhead != nullptr ? playhead->getPosition() : juce::Optional<juce::AudioPlayHead::PositionInfo>{};
+        auto bpm = position ? position->getBpm() : juce::Optional<double>{};
+        auto beat = position ? position->getPpqPosition() : juce::Optional<double>{};
+        const bool playing = position && position->getIsPlaying() && bpm && beat && *bpm > 0 && std::isfinite(*beat);
+        hostPlaying.store(playing);
+        if (bpm && *bpm > 0 && std::isfinite(*bpm)) hostTempo.store(*bpm);
+        if (!playing) {
             scheduler.stop(emit);
+            wasPlaying = false;
             current = -1;
             return;
         }
+        // Reset held notes when the host seeks or loops, then follow its timeline.
+        if (wasPlaying && std::abs(*beat - expectedBeat) > 0.02) scheduler.stop(emit);
+        wasPlaying = true;
+        expectedBeat = *beat + audio.getNumSamples() * *bpm / (60.0 * sampleRate);
         const auto tracks = playbackSnapshot();
         if (!tracks) return;
-        scheduler.process(*tracks, session.beatAtTime(now, 4.0), session.tempo(), sampleRate,
-                          audio.getNumSamples(), stepsPerBar.load(),
-                          session.beatAtTime(session.timeForIsPlaying(), 4.0), emit);
+        scheduler.process(*tracks, *beat, *bpm, sampleRate,
+                          audio.getNumSamples(), stepsPerBar.load(), 0.0, emit);
         current = scheduler.currentStep;
     }
     bool hasEditor() const override { return true; }
@@ -476,7 +478,7 @@ public:
             stepsPerBar = resolution;
             publish();
         }
-        setTempo(tempo);
+        juce::ignoreUnused(tempo);
         return true;
     }
 
@@ -513,7 +515,11 @@ public:
     }
 
 private:
-    ableton::Link link;
+    std::atomic<double> hostTempo{120.0};
+    std::atomic<bool> hostPlaying{false};
+    std::atomic<bool> directInput{false};
+    bool wasPlaying = false;
+    double expectedBeat = 0.0;
     std::unique_ptr<juce::MidiInput> midiInput;
     std::unique_ptr<juce::MidiOutput> midiOutput;
     std::mutex midiEventsMutex;
@@ -718,7 +724,7 @@ private:
         state->setProperty("running", sequencer.linkPlaying());
         state->setProperty("bpm", sequencer.linkTempo());
         state->setProperty("current", static_cast<double>(sequencer.current.load()));
-        state->setProperty("version", "0.1.0");
+        state->setProperty("version", "0.2.0");
         browser->emitEventIfBrowserIsVisible("state", juce::var(state.release()));
     }
 

@@ -457,11 +457,7 @@
 	<body>
 		<main>
 			<header>
-				<div class="display" id="tempo" tabindex="0" role="button" aria-label="BPM: click to edit or drag vertically">
-					<svg id="digits" viewBox="0 0 105 48" aria-hidden="true"></svg
-					><input id="bpm" type="text" inputmode="numeric" value="120" hidden aria-label="BPM" /><small>BPM</small>
-				</div>
-				<button id="play" aria-label="Play" title="Play">▶</button>
+				<span>Transport controlled by DAW</span>
 				<div class="header-actions">
 					<button id="clear" aria-label="Clear pattern" title="Clear pattern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"/></svg></button>
 					<button id="save" aria-label="Save pattern" title="Save pattern">💾</button>
@@ -497,7 +493,7 @@
 		</main>
 		<dialog id="ports">
 			<header><strong>MIDI Settings</strong><button id="close">✕</button></header>
-			<label for="ins">Controller input</label
+			<label for="ins">Controller input (DAW recommended)</label
 			><select id="ins"></select
 			><label for="outs">Controller output</label
 			><select id="outs"></select>
@@ -509,7 +505,7 @@
 				<button id="createPort">Create port</button><button id="deletePort">Delete port</button
 				><button id="existingPort">Use existing port (Windows)</button>
 			</div>
-			</div><p>MIDI notes are sent to the DAW.</p>
+			</div><p>Route Akai MIDI to this track in your DAW. Select its output here for pad lights. MIDI notes are sent to the DAW.</p>
 			<p id="status">Preview mode · MIDI disconnected</p>
 			<span id="version"></span>
 		</dialog>
