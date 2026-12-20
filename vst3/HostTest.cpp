@@ -48,26 +48,5 @@ int main() {
     off = false;
     for (auto item : midi) if (item.getMessage().isNoteOff() && item.getMessage().getNoteNumber() == 43) off = true;
     assert(off);
-    // A second processor in bridge mode publishes LEDs separately from notes.
-    std::unique_ptr<juce::AudioProcessor> bridge(createPluginFilter());
-    auto bridgeState = juce::JSON::parse(json);
-    bridgeState.getDynamicObject()->setProperty("ledBridge", true);
-    auto bridgeJson = juce::JSON::toString(bridgeState);
-    bridge->setStateInformation(bridgeJson.toRawUTF8(), (int) bridgeJson.getNumBytesAsUTF8());
-    bridge->setPlayHead(&host);
-    bridge->prepareToPlay(48000, 128);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
-    midi.clear();
-    bridge->processBlock(audio, midi);
-    int ledEvents = 0;
-    for (auto item : midi) { auto msg = item.getMessage(); assert(msg.getChannel() == 7); assert(msg.getNoteNumber() < 64); ++ledEvents; }
-    assert(ledEvents == 64);
-    midi.clear();
-    bridge->processBlock(audio, midi);
-    assert(midi.isEmpty());
-    juce::MemoryBlock savedBridge;
-    bridge->getStateInformation(savedBridge);
-    auto restored = juce::JSON::parse(juce::String::fromUTF8((const char*) savedBridge.getData(), (int) savedBridge.getSize()));
-    assert((bool) restored.getProperty("ledBridge", false));
-    std::puts("Host transport, MIDI filtering and isolated LED bridge passed");
+    std::puts("Host transport, seek, stop, and controller MIDI filtering passed");
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LavSequencer VERSION 0.3.0)
+project(LavSequencer VERSION 0.2.1)
 set(CMAKE_CXX_STANDARD 17)
 if(NOT DEFINED JUCE_DIR)
   message(FATAL_ERROR "Set JUCE_DIR to a JUCE 8.0.9 checkout")
@@ -22,6 +22,9 @@ juce_add_plugin(LavSequencer
 juce_add_binary_data(LavUI SOURCES ui/index.html ui/renderer.js ui/bridge.js)
 target_sources(LavSequencer PRIVATE Plugin.cpp)
 target_link_libraries(LavSequencer PRIVATE LavUI)
+if(WIN32)
+  target_link_libraries(LavSequencer PRIVATE winmm)
+endif()
 target_compile_definitions(LavSequencer PRIVATE JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(LavSequencer PRIVATE juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
@@ -33,5 +36,5 @@ add_executable(LavModelTest model-check.cpp)
 
 juce_add_console_app(LavHostTest PRODUCT_NAME "LAV host test")
 target_sources(LavHostTest PRIVATE HostTest.cpp)
-target_compile_definitions(LavHostTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+target_compile_definitions(LavHostTest PRIVATE JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
 target_link_libraries(LavHostTest PRIVATE LavSequencer juce::juce_audio_utils)
