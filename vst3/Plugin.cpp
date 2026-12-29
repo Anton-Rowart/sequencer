@@ -40,6 +40,9 @@ public:
 
     Sequencer() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
         midiEvents.reserve(256);
+        hostFader = new juce::AudioParameterInt(juce::ParameterID{"stepVelocityFader", 1},
+                                                 "Step Velocity Fader", 0, 127, 127);
+        addParameter(hostFader);
         const int notes[] = {36, 38, 42, 46, 39, 45, 37, 56};
         const int colors[] = {5, 9, 13, 21, 37, 45, 57};
         for (int i = 0; i < 4; ++i) {
@@ -287,7 +290,7 @@ public:
     }
 
     void processControllerMessage(int status, int note, int velocity) {
-        if (status == 0xb0 && note == 0x30) {
+        if ((status & 0xf0) == 0xb0 && note == 0x30) {
             std::lock_guard<std::mutex> lock(modelMutex);
             HeldPad* latest = nullptr;
             for (auto& item : heldPads)
@@ -427,23 +430,42 @@ public:
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override {
         juce::ScopedNoDenormals noDenormals;
         audio.clear();
-        // Controller messages arrive through the host. Consume them rather than
-        // forwarding them to the instrument along with the generated notes.
-        if (!directInput.load()) {
-            bool queued = false;
+        // Some hosts do not forward controller CCs to VST3 event inputs. They
+        // can instead link the APC fader to the exposed Step Velocity Fader
+        // parameter. Queue both paths with the controller's note messages.
+        const int fader = hostFader->get();
+        bool pendingFader = fader != lastHostFader;
+        bool queued = false;
+        {
             std::unique_lock<std::mutex> lock(midiEventsMutex, std::try_to_lock);
             if (lock.owns_lock()) {
-                for (const auto metadata : midi) {
-                    const auto message = metadata.getMessage();
-                    if (message.getRawDataSize() >= 3 && midiEvents.size() < 256) {
-                        const auto* bytes = message.getRawData();
-                        midiEvents.push_back({bytes[0], bytes[1], bytes[2]});
+                auto queueFader = [&] {
+                    if (pendingFader && midiEvents.size() < 256) {
+                        midiEvents.push_back({0xb0, 0x30, fader});
+                        lastHostFader = fader;
+                        pendingFader = false;
                         queued = true;
                     }
+                };
+                if (!directInput.load()) {
+                    for (const auto metadata : midi) {
+                        const auto message = metadata.getMessage();
+                        if (message.getRawDataSize() < 3) continue;
+                        const auto* bytes = message.getRawData();
+                        // A fader change in a block that also releases a pad
+                        // must be applied before the release is processed.
+                        if ((bytes[0] == 0x80 || (bytes[0] == 0x90 && bytes[2] == 0)) && bytes[1] < 64)
+                            queueFader();
+                        if (midiEvents.size() < 256) {
+                            midiEvents.push_back({bytes[0], bytes[1], bytes[2]});
+                            queued = true;
+                        }
+                    }
                 }
+                queueFader();
             }
-            if (queued) triggerAsyncUpdate();
         }
+        if (queued) triggerAsyncUpdate();
         midi.clear();
         auto emit = [&](int note, int velocity, int sample) {
             midi.addEvent(velocity ? juce::MidiMessage::noteOn(10, note, static_cast<juce::uint8>(velocity))
@@ -497,14 +519,22 @@ public:
     }
 
     void getStateInformation(juce::MemoryBlock& dest) override {
-        const auto text = juce::JSON::toString(exportPattern());
+        auto saved = exportPattern();
+        if (auto* object = saved.getDynamicObject()) object->setProperty("stepVelocityFader", hostFader->get());
+        const auto text = juce::JSON::toString(saved);
         dest.replaceAll(text.toRawUTF8(), text.getNumBytesAsUTF8());
     }
 
     void setStateInformation(const void* data, int size) override {
         if (data == nullptr || size <= 0) return;
         auto value = juce::JSON::parse(juce::String::fromUTF8(static_cast<const char*>(data), size));
-        if (importPattern(value)) return;
+        if (importPattern(value)) {
+            if (value.hasProperty("stepVelocityFader")) {
+                const auto fader = juce::jlimit(0, 127, static_cast<int>(value.getProperty("stepVelocityFader", 127)));
+                hostFader->setValueNotifyingHost(hostFader->convertTo0to1(static_cast<float>(fader)));
+            }
+            return;
+        }
         auto root = getXmlFromBinary(data, size);
         if (!root || !root->hasTagName("LAV")) return;
         lav::Project imported;
@@ -529,6 +559,8 @@ public:
     }
 
 private:
+    juce::AudioParameterInt* hostFader = nullptr; // Owned by AudioProcessor.
+    int lastHostFader = 127; // Audio thread only.
     std::atomic<double> hostTempo{120.0};
     std::atomic<bool> hostPlaying{false};
     std::atomic<bool> directInput{false};
@@ -551,7 +583,8 @@ public:
     explicit Editor(Sequencer& p) : AudioProcessorEditor(&p), sequencer(p) {
         auto options = makeOptions();
         setResizable(true, true);
-        setSize(900, 800);
+        setResizeLimits(820, 520, 2400, 1800);
+        setSize(1100, 746);
 #if JUCE_WINDOWS
         if (!juce::WebBrowserComponent::areOptionsSupported(options)) {
             browserError.setText("Microsoft Edge WebView2 Runtime is required to display the LAV interface.",
@@ -579,6 +612,8 @@ private:
         juce::String mime;
         if (name == "/" || name == "/index.html") {
             data = BinaryData::index_html; size = BinaryData::index_htmlSize; mime = "text/html";
+        } else if (name == "/apc.jpg") {
+            data = BinaryData::apc_jpg; size = BinaryData::apc_jpgSize; mime = "image/jpeg";
         } else if (name == "/renderer.js") {
             data = BinaryData::renderer_js; size = BinaryData::renderer_jsSize; mime = "text/javascript";
         } else if (name == "/bridge.js") {
@@ -738,7 +773,7 @@ private:
         state->setProperty("running", sequencer.linkPlaying());
         state->setProperty("bpm", sequencer.linkTempo());
         state->setProperty("current", static_cast<double>(sequencer.current.load()));
-        state->setProperty("version", "0.2.1");
+        state->setProperty("version", "0.2.2");
         browser->emitEventIfBrowserIsVisible("state", juce::var(state.release()));
     }
 

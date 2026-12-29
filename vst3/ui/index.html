@@ -4,349 +4,77 @@
 		<meta charset="utf-8" />
 		<title>Sequencer</title>
 		<style>
-			* {
-				box-sizing: border-box;
-			}
-			body {
-				margin: 0;
-				background: #171819;
-				color: #ddd;
-				font: 14px system-ui;
-				padding: 24px;
-			}
-			main {
-				max-width: 920px;
-				margin: auto;
-			}
-			header {
-				display: flex;
-				align-items: center;
-				gap: 12px;
-				margin-bottom: 22px;
-			}
-			button,
-			select {
-				background: #292b2d;
-				color: #ddd;
-				border: 1px solid #424446;
-				border-radius: 5px;
-				padding: 10px;
-				font: inherit;
-			}
-			button {
-				cursor: pointer;
-			}
-			button:hover {
-				border-color: #999;
-			}
-			.header-actions {
-				display: flex;
-				align-items: center;
-				gap: 8px;
-				margin-left: auto;
-			}
-			.header-actions button, #play {
-				width: 44px;
-				height: 44px;
-				display: inline-flex;
-				align-items: center;
-				justify-content: center;
-				padding: 0;
-				font-size: 19px;
-				line-height: 1;
-			}
-			.header-actions svg {
-				width: 20px;
-				height: 20px;
-				fill: none;
-				stroke: currentColor;
-				stroke-width: 1.8;
-				stroke-linecap: round;
-				stroke-linejoin: round;
-			}
-			.display {
-				position: relative;
-				background: #210b0b;
-				border: 1px solid #4c2525;
-				border-radius: 5px;
-				padding: 5px 10px 4px;
-				width: 130px;
-				cursor: ns-resize;
-				touch-action: none;
-			}
-			.display svg {
-				width: 100%;
-				height: 48px;
-				display: block;
-			}
-			.display small {
-				display: block;
-				color: #b65c58;
-				font-size: 9px;
-				letter-spacing: 2px;
-			}
-			.display input {
-				position: absolute;
-				inset: 4px 8px 16px;
-				width: calc(100% - 16px);
-				background: #210b0b;
-				color: #ff4545;
-				border: 0;
-				font: bold 36px monospace;
-				text-align: center;
-				outline: none;
-			}
-			.display input[hidden] {
-				display: none;
-			}
-			.sequencer {
-				--controls-width: 265px;
-				--pad-gap: 6px;
-				--pad-height: clamp(25px, 6vh, 58px);
-				padding: 14px;
-				background: #101416;
-				border: 1px solid #384347;
-				border-top: 3px solid #638c85;
-				border-radius: 12px;
-				box-shadow: 0 6px 20px #0004, inset 0 1px #ffffff0d;
-			}
-			.sequence-toolbar {
-				display: grid;
-				grid-template-columns: var(--controls-width) minmax(0, 1fr);
-				gap: var(--pad-gap);
-				margin-bottom: 10px;
-			}
-			.track-actions {
-				display: flex;
-				gap: 6px;
-			}
-			#pages {
-				display: flex;
-				gap: 4px;
-				align-items: center;
-			}
-			#pages {
-				position: relative;
-				min-width: 0;
-				overflow-x: auto;
-				scrollbar-width: none;
-			}
-			#pages button {
-				flex-shrink: 0;
-				min-width: 26px;
-				padding: 7px 4px;
-				font-variant-numeric: tabular-nums;
-			}
-			#pages button[aria-current="page"] {
-				color: #fff;
-				background: #233c39;
-				border-color: #62978f;
-			}
-			.controller-body {
-				display: grid;
-				grid-template-columns: minmax(0, 1fr) 48px;
-				gap: var(--pad-gap);
-			}
-			.controller-side {
-				display: grid;
-				grid-template-rows: repeat(8, var(--pad-height));
-				gap: var(--pad-gap);
-			}
-			.controller-key {
-				padding: 0;
-				background: linear-gradient(#455055, #323b40);
-				border-color: #56636a;
-				box-shadow: inset 0 1px #ffffff16, inset 0 -2px #0004;
-				font-weight: 600;
-				font-size: 11px;
-			}
-			.controller-key[aria-pressed="true"] {
-				background: #82d6bb;
-				border-color: #a1e4d2;
-				color: #102820;
-			}
-			#muteTrack {
-				grid-row: 3;
-			}
-			#drumPreview {
-				grid-row: 6;
-			}
-			#notePreview {
-				grid-row: 7;
-			}
-			#grid {
-				display: grid;
-				gap: var(--pad-gap);
-			}
-			.track, .sequence-footer {
-				display: grid;
-				grid-template-columns: var(--controls-width) repeat(8, minmax(0, 1fr));
-				gap: var(--pad-gap);
-			}
-			.track-controls {
-				display: grid;
-				grid-template-columns: 22px 22px 69px 67px 48px 20px;
-				gap: 3px;
-				align-items: center;
-			}
-			.track-sidebar {
-				align-self: stretch;
-				display: grid;
-				align-items: center;
-			}
-			.track.continuation .track-controls, .track:not(.continuation) .step-range {
-				display: none;
-			}
-			.track.empty .track-sidebar {
-				display: block;
-				visibility: hidden;
-			}
-			.step-range {
-				margin-left: 25px;
-				padding: 3px 8px;
-				border-left: 3px solid var(--track-color);
-				color: #aaa;
-				font-size: 11px;
-				font-variant-numeric: tabular-nums;
-			}
-			.track-controls select, .track-controls button {
-				min-width: 0;
-				padding: 5px 2px;
-				font-size: 11px;
-			}
-			.track.selected .track-sidebar {
-				outline: 1px solid #9bd8cb;
-				outline-offset: 1px;
-				border-radius: 3px;
-			}
-			.track.muted .pad:not(:disabled) {
-				filter: brightness(.5);
-			}
-			.track-number {
-				color: #aaa;
-				font-variant-numeric: tabular-nums;
-				text-align: center;
-			}
-			.track-controls .track-color {
-				height: 27px;
-				background: var(--track-color);
-				border-color: #ffffff32;
-			}
-			.track-controls .remove-track {
-				color: #bbb;
-				background: transparent;
-				border-color: transparent;
-				font-size: 15px;
-			}
-			button:disabled {
-				cursor: default;
-				opacity: .5;
-			}
-			.pad {
-				height: var(--pad-height);
-				padding: 0;
-				color: #171819;
-				font-size: 11px;
-				font-weight: 700;
-				font-variant-numeric: tabular-nums;
-				background: linear-gradient(#374146, #2c3438);
-				border: 1px solid #475258;
-				border-radius: 6px;
-				box-shadow: inset 0 1px #ffffff12, inset 0 -3px #0004;
-			}
-			.pad:disabled {
-				background: #1c2225;
-				border-color: #31393d;
-				box-shadow: none;
-			}
-			.pad.on, .pad.preview {
-				background: linear-gradient(145deg, color-mix(in srgb, var(--track-color), white 15%), var(--track-color));
-				border-color: var(--track-color);
-				box-shadow: inset 0 1px #ffffff50, inset 0 -3px #0004, 0 0 9px color-mix(in srgb, var(--track-color) 28%, transparent);
-			}
-			.pad.on:not(:empty) {
-				color: #fff;
-				text-shadow: 0 1px 3px #000, 0 0 2px #000;
-			}
-			.pad.on.cursor:not(:empty) {
-				color: #171819;
-				text-shadow: none;
-			}
-			.pad.pattern-active {
-				background: #8c35ff;
-				border-color: #bc8aff;
-				color: white;
-			}
-			.pad.pattern-saved, .pad.pattern-free, .pad.pattern-continuation:disabled {
-				background: var(--track-color);
-				border-color: var(--track-color);
-				color: white;
-				text-shadow: 0 1px 3px #000;
-			}
-			.pad.pattern-free {
-				filter: brightness(.5);
-			}
-			.pad.pattern-continuation:disabled {
-				opacity: .5;
-			}
-			.pad.pattern-pending {
-				outline: 2px solid white;
-				outline-offset: -3px;
-			}
-			.pad.cursor {
-				background: #fff;
-				border-color: #fff;
-				box-shadow: 0 0 8px #fff8;
-			}
-			.sequence-footer {
-				grid-column: 1;
-				grid-template-rows: 8px 28px;
-				align-items: stretch;
-			}
-			.led:first-child {
-				grid-column: 2;
-			}
-			#upTrack, #downTrack, #prevPage, #nextPage {
-				grid-row: 2;
-				font-size: 14px;
-			}
-			#upTrack {
-				grid-column: 6;
-			}
-			#downTrack {
-				grid-column: 7;
-			}
-			#prevPage {
-				grid-column: 8;
-			}
-			#nextPage {
-				grid-column: 9;
-			}
-			@media (max-width: 720px) {
-				.sequencer {
-					--controls-width: 223px;
-					padding: 10px;
-				}
-				.controller-body {
-					grid-template-columns: minmax(0, 1fr) 38px;
-				}
-				.track-controls {
-					grid-template-columns: 18px 17px 56px 55px 42px 18px;
-				}
-			}
-			#leds {
-				display: contents;
-			}
-			.led {
-				height: 8px;
-				background: #232b2f;
-				border: 1px solid #4b4d50;
-				border-radius: 2px;
-			}
-			.led.on {
-				background: #e34a42;
-				border-color: #ff6961;
-			}
+			* { box-sizing:border-box }
+			body { margin:0; color:#eee; background:#151618; font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; user-select:none; -webkit-user-select:none }
+			main { --left:clamp(267px,27vw,340px); margin:auto; padding:0 14px; width:min(100%, calc((100vh - 78px)*1.166 + var(--left) + 28px)); min-width:790px }
+			button,select { font:inherit; background:#292b30; color:inherit; border:1px solid #414349; padding:7px; border-radius:5px; cursor:pointer; min-width:0 }
+			button:hover:enabled,select:hover { border-color:#bfc3c9 }
+			button:disabled { cursor:default; color:#797b80 }
+			header,nav,.header-actions,.track-actions { display:flex; align-items:center; gap:7px }
+			main>header { height:62px }
+			.brand { flex:none; width:calc(var(--left) - 7px); font-size:16px; font-weight:600; letter-spacing:-.35px }
+			.brand b { color:#ff493f; font-size:21px; letter-spacing:-1px; font-weight:950; margin-right:6px }
+			.header-actions { margin-left:auto }
+			.header-actions button, #pages button { display:grid; place-items:center; width:33px; height:33px; flex:none }
+			svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+			nav { overflow:auto; position:relative; scrollbar-width:none }
+			nav::-webkit-scrollbar { display:none }
+			#pages [aria-current=page] { color:white; background:#ad302b; border-color:#f3564d }
+			#addPage { white-space:nowrap; margin-right:10px }
+			.sequencer { margin-left:var(--left); position:relative; aspect-ratio:1982/1700; background:url(apc.jpg) center/100.91% 117.647% no-repeat; border-radius:5px; box-shadow:0 6px 16px #0009; container-type:inline-size }
+			.sidebar { position:absolute; width:calc(var(--left) - 16px); right:calc(100% + 16px); top:0; height:100%; display:flex; flex-direction:column }
+			.track-actions { height:9.5%; justify-content:space-between; padding:0 4px }
+			.track-actions strong { font-size:15px }
+			#addTrack { font-size:12px }
+			/* Coordinates match the 1982 × 1700 faceplate inside the square photo. */
+			#grid,#tracks,.controller-side { position:absolute; top:9.45%; height:55.45%; display:grid; grid-template-rows:repeat(8, minmax(0,1fr)) }
+			#tracks { width:100% }
+			.track-sidebar { position:relative; display:flex; align-items:center; margin:2px 0; background:#202226; border-radius:5px; border-left:3px solid var(--track-color); padding:0 4px }
+			.track-sidebar.empty { visibility:hidden }
+			.track-sidebar.selected { background:#383b40; box-shadow:inset 0 0 0 1px var(--track-color) }
+			.track-controls { display:grid; width:100%; align-items:center; gap:3px; grid-template-columns:24px 19px 1fr 1.35fr 52px 17px; font-size:12px; font-variant-numeric:tabular-nums }
+			.track-controls :is(button,select) { padding:0 2px; height:26px; font-size:11px; width:100% }
+			.track-number { text-align:center; font-weight:bold }
+			.track-color { background:var(--track-color); border-color:#ffffff30; height:19px!important }
+			.remove-track { background:none; border:none; color:#aaa; font-size:18px!important }
+			.remove-track:hover { color:#ff5750 }
+			.step-range,.continuation .track-controls { display:none }
+			.continuation .step-range { display:block; margin-left:auto; padding-right:12px; color:#aeb2b9 }
+			.muted { filter:brightness(.5) }
+			#grid { left:2.53%; width:84.24%; background:linear-gradient(115deg,#28292b,#111214 80%); border-radius:4px }
+			.track,.sequence-footer { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); align-items:center; justify-items:center }
+			.pad { width:91%; height:84%; padding:0; border:1px solid #85888d; border-radius:.82cqw; color:#141518; font-weight:700; font-size:clamp(11px,1.7cqw,17px); background:linear-gradient(150deg,#73767b,#595c61 67%,#484b50); box-shadow:0 0 0 2px #08090a,0 3px 4px #0009,inset 0 -2px 3px #6e82934a }
+			.pad:disabled { filter:brightness(.6); border-color:#66696e }
+			.pad:enabled:hover { filter:brightness(1.09); outline:1px solid #fff }
+			.pad:enabled:active { transform:translateY(1px) }
+			.track:nth-child(4) .pad:nth-child(4) { clip-path:polygon(0 0,100% 0,100% 78%,83% 100%,0 100%) }
+			.track:nth-child(4) .pad:nth-child(5) { clip-path:polygon(0 0,100% 0,100% 100%,17% 100%,0 78%) }
+			.track:nth-child(5) .pad:nth-child(4) { clip-path:polygon(0 0,83% 0,100% 22%,100% 100%,0 100%) }
+			.track:nth-child(5) .pad:nth-child(5) { clip-path:polygon(0 22%,17% 0,100% 0,100% 100%,0 100%) }
+			.pad:is(.on,.preview,.pattern-active,.pattern-saved,.pattern-free,.cursor) {
+			 --light:var(--track-color); background:radial-gradient(ellipse at center,#ffffff75,transparent 77%),var(--light);
+			 border-color:var(--light); box-shadow:inset 0 1px 2px #fff9, inset 0 -2px 2px #0003,0 0 6px var(--light)
+			}
+			.pad.preview:not(.on),.pad.pattern-free { filter:brightness(.58); color:white }
+			.pad.pattern-active { --light:#ae51ff; color:white }
+			.pad.pattern-pending { outline:2px dashed white; outline-offset:-4px }
+			.track .pad.cursor { filter:none; outline:3px solid #ff332b; outline-offset:-3px; box-shadow:inset 0 0 10px white,0 0 6px red }
+			.controller-side { left:90.48%; width:3.5%; align-items:center }
+			.controller-key { display:block; padding:0; width:100%; aspect-ratio:1; border-radius:.48cqw; background:linear-gradient(135deg,#fff,#cbdce5); border:1px solid #ffffffe0; box-shadow:0 0 0 2px #111,0 0 5px #fff6; position:relative }
+			.controller-key:disabled { background:linear-gradient(140deg,#515459,#36383b); border-color:#606266; box-shadow:0 0 0 2px #141414 }
+			.controller-key:enabled:hover { filter:brightness(1.18) }
+			.controller-key[aria-pressed=true],.controller-key:enabled:active,.controller-key.on { background:radial-gradient(#ff9587,#ff211b 70%); border-color:#ff7670; box-shadow:0 0 9px #ff241b }
+			.sequence-footer { position:absolute; left:2.53%; width:84.24%; top:66.35%; height:4.15% }
+			.sequence-footer button { width:33.6% }
+			.shift { position:absolute; top:66.35%; left:90.48%; width:3.5% }
+			.faders { position:absolute; left:2.53%; width:94.85%; top:73.3%; height:25.5%; display:grid; grid-template-columns:repeat(9,1fr); justify-items:center; align-items:center; background:linear-gradient(to right, transparent 11%,#131416aa 11%) }
+			.fader { width:75%; height:100%; background:linear-gradient(90deg,#070809,#242627 14%,#1a1c1e 86%,#060708); border-radius:1cqw; box-shadow:inset 0 6px 6px #000, inset 0 -7px 4px #050607; position:relative }
+			.fader::before { content:""; position:absolute; inset:9% 43%; background:#020203; box-shadow:1px 1px #444 }
+			#velocityFader { appearance:none; -webkit-appearance:none; position:absolute; width:100%; height:90%; top:5%; writing-mode:vertical-lr; direction:rtl; background:none; padding:0; margin:0; border:none; cursor:ns-resize }
+			#velocityFader:disabled { cursor:default }
+			#velocityFader::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:7.4cqw; height:4cqw; border-radius:4px; background:linear-gradient(#0a0a0a,#363637 28%,#060607 43%,#fff 45% 56%,#111 59%,#020203); box-shadow:0 4px 6px #000,0 1px 1px #777 inset }
+			#velocityFader:enabled::-webkit-slider-thumb { box-shadow:0 0 9px #ff4334 }
+			#patternStatus { position:absolute; top:65%; color:#bbb; overflow-wrap:anywhere }
 			#stepVelocityPopup {
 				position: fixed;
 				right: 24px;
@@ -422,7 +150,7 @@
 				outline: 2px solid #ff6961;
 				outline-offset: 2px;
 			}
-			header {
+			dialog header {
 				flex-wrap: wrap;
 			}
 			input {
@@ -457,39 +185,50 @@
 	<body>
 		<main>
 			<header>
-				<span>Transport controlled by DAW</span>
+				<div class="brand" title="Transport controlled by DAW"><b>LAV</b> Sequencer</div>
+				<nav id="pages" aria-label="Track pages"></nav>
+				<button id="addPage">+ Add page</button>
 				<div class="header-actions">
 					<button id="clear" aria-label="Clear pattern" title="Clear pattern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"/></svg></button>
-					<button id="save" aria-label="Save pattern" title="Save pattern">💾</button>
-					<button id="load" aria-label="Load pattern" title="Load pattern">📂</button>
-					<button id="settings" aria-label="Settings" title="Settings">⚙</button>
+					<button id="save" aria-label="Save pattern" title="Save pattern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3h1M8 3v6h8V3M7 21v-8h10v8"/></svg></button>
+					<button id="load" aria-label="Load pattern" title="Load pattern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg></button>
+					<button id="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.4 2 .9 2.3-.9 2 3.5-1.8 1.6v3l1.8 1.6-2 3.5-2.3-.9-2 .9L14 21h-4l-.6-2.4-2-.9-2.3.9-2-3.5 1.8-1.6v-3L3.1 9l2-3.5 2.3.9 2-.9ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
 				</div>
 			</header>
-			<section class="sequencer" aria-label="Track sequencer">
-				<div class="sequence-toolbar">
-					<div class="track-actions">
-						<button id="addPage">+ Add page</button>
-						<button id="addTrack" disabled>+ Add track</button>
-					</div>
-					<nav id="pages" aria-label="Track pages"></nav>
+			<section class="sequencer" aria-label="APC mini sequencer">
+				<div class="sidebar">
+					<div class="track-actions"><strong>Tracks</strong><button id="addTrack" disabled>+ Add track</button></div>
+					<div id="tracks"></div>
+					<p id="patternStatus"></p>
 				</div>
-				<div class="controller-body">
-					<div id="grid"></div>
-					<div class="controller-side" role="group" aria-label="Track controls">
-						<button class="controller-key" id="muteTrack" aria-label="Mute selected track" aria-pressed="false" title="Mute selected track" disabled>Mute</button>
-						<button class="controller-key" id="drumPreview" aria-label="Drum, hold to show playhead" aria-pressed="false" title="Hold to show the playhead">Drum</button>
-						<button class="controller-key" id="notePreview" aria-label="Note, select patterns" aria-pressed="false" title="Select patterns">Note</button>
-					</div>
-					<div class="sequence-footer">
-						<div id="leds" aria-hidden="true"></div>
-						<button class="controller-key" id="upTrack" aria-label="Select previous track" title="Select previous track">▲</button>
-						<button class="controller-key" id="downTrack" aria-label="Select next track" title="Select next track">▼</button>
-						<button class="controller-key" id="prevPage" aria-label="Previous page" disabled>◀</button>
-						<button class="controller-key" id="nextPage" aria-label="Next page" disabled>▶</button>
+				<div id="grid"></div>
+				<div class="controller-side" role="group" aria-label="Scene launch">
+					<button class="controller-key" disabled aria-label="Clip-stop"></button>
+					<button class="controller-key" disabled aria-label="Solo"></button>
+					<button class="controller-key" id="muteTrack" aria-label="Mute selected track" aria-pressed="false" title="Mute selected track" disabled></button>
+					<button class="controller-key" disabled aria-label="Rec-arm"></button>
+					<button class="controller-key" disabled aria-label="Select"></button>
+					<button class="controller-key" id="drumPreview" aria-label="Drum, hold to show playhead" aria-pressed="false" title="Hold to show the playhead"></button>
+					<button class="controller-key" id="notePreview" aria-label="Note, select patterns" aria-pressed="false" title="Select patterns"></button>
+					<button class="controller-key" disabled aria-label="Stop-all-clips"></button>
+				</div>
+				<div class="sequence-footer" id="leds" role="group" aria-label="Step lights and navigation">
+					<button class="controller-key" disabled aria-label="Volume"></button>
+					<button class="controller-key" disabled aria-label="Pan"></button>
+					<button class="controller-key" disabled aria-label="Send"></button>
+					<button class="controller-key" disabled aria-label="Device"></button>
+					<button class="controller-key" id="upTrack" aria-label="Select previous track" title="Select previous track"></button>
+					<button class="controller-key" id="downTrack" aria-label="Select next track" title="Select next track"></button>
+					<button class="controller-key" id="prevPage" aria-label="Previous page" disabled></button>
+					<button class="controller-key" id="nextPage" aria-label="Next page" disabled></button>
+				</div>
+				<button class="controller-key shift" disabled aria-label="Shift"></button>
+				<div class="faders">
+					<div class="fader" title="Hold a pad on the APC to adjust velocity">
+						<input id="velocityFader" type="range" min="1" max="127" value="127" aria-label="Held step velocity" disabled />
 					</div>
 				</div>
 			</section>
-			<p id="patternStatus"></p>
 		</main>
 		<dialog id="ports">
 			<header><strong>MIDI Settings</strong><button id="close">✕</button></header>

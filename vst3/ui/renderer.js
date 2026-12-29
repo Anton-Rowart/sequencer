@@ -53,15 +53,17 @@ $("trackVelocityCancel").onclick = () => $("trackVelocityDialog").close();
 function renderHeldVelocity() {
 	const held = state.stepVelocity;
 	$("stepVelocityPopup").hidden = !held;
+	$("velocityFader").disabled = !held;
 	if (!held) return;
+	$("velocityFader").value = held.velocity;
 	$("stepVelocityTitle").textContent = `Track ${held.t + 1} · Step ${held.step + 1}`;
 	$("stepVelocityValue").value = held.velocity;
 	$("stepVelocityNumber").value = held.velocity;
 }
 
-$("stepVelocityValue").oninput = () => {
+$("velocityFader").oninput = $("stepVelocityValue").oninput = (event) => {
 	const held = state.stepVelocity;
-	if (held) action("held-velocity", { t: held.t, s: held.step, value: $("stepVelocityValue").valueAsNumber });
+	if (held) action("held-velocity", { t: held.t, s: held.step, value: event.target.valueAsNumber });
 };
 
 function buildRow(index) {
@@ -123,18 +125,14 @@ function buildRow(index) {
 		};
 		return pad;
 	});
-	row.append(sidebar, ...pads);
+	$("tracks").append(sidebar);
+	row.append(...pads);
 	$("grid").append(row);
-	return { row, title, color, length, note, velocity, remove, range, pads };
+	return { row, sidebar, title, color, length, note, velocity, remove, range, pads };
 }
 
 const rows = Array.from({ length: gridSize }, (_, i) => buildRow(i));
-const leds = Array.from({ length: gridSize }, () => {
-	const led = document.createElement("div");
-	led.className = "led";
-	$("leds").append(led);
-	return led;
-});
+const leds = Array.from($("leds").children);
 
 function renderPages() {
 	if (tabButtons.length !== state.pageCount) {
@@ -181,11 +179,13 @@ function disablePad(pad) {
 function renderTracks() {
 	const freeRows = gridSize - state.rows.length;
 	$("addTrack").disabled = freeRows === 0;
-	for (const [index, { row, title, color, length, note, velocity, remove, range, pads }] of rows.entries()) {
+	for (const [index, { row, sidebar, title, color, length, note, velocity, remove, range, pads }] of rows.entries()) {
 		const lane = state.rows[index];
 		row.classList.toggle("empty", !lane);
 		if (!lane) row.classList.remove("selected", "muted");
 		row.classList.toggle("continuation", Boolean(lane?.offset));
+		sidebar.classList.toggle("empty", !lane);
+		sidebar.classList.toggle("continuation", Boolean(lane?.offset));
 		if (!lane) {
 			pads.forEach(disablePad);
 			continue;
@@ -197,7 +197,10 @@ function renderTracks() {
 		const trackLabel = `Track ${t + 1}`;
 		row.classList.toggle("selected", state.selectedTrack === t);
 		row.classList.toggle("muted", track.muted);
+		sidebar.style.setProperty("--track-color", swatch.hex);
 		row.style.setProperty("--track-color", swatch.hex);
+		sidebar.classList.toggle("selected", state.selectedTrack === t);
+		sidebar.classList.toggle("muted", track.muted);
 		if (offset === 0) {
 			title.textContent = track.variants.length > 1 ? `${t + 1}·${track.variantIndex + 1}` : String(t + 1);
 			title.title = track.variants.length > 1
@@ -214,6 +217,7 @@ function renderTracks() {
 			}
 			length.value = track.steps.length;
 			note.value = track.note;
+			length.title = `${track.steps.length} steps`;
 			velocity.textContent = `Vel ${track.velocity}`;
 			velocity.setAttribute("aria-label", `${trackLabel} velocity, ${track.velocity}`);
 		} else {
@@ -299,7 +303,7 @@ $("colorClose").onclick = () => $("colorDialog").close();
 window.api.state((next) => {
 	if (!state) {
 		for (const { length } of rows) {
-			length.append(...next.trackLengths.map((n) => new Option(`${n} ${n === 1 ? "step" : "steps"}`, n)));
+			length.append(...next.trackLengths.map((n) => new Option(String(n), n)));
 		}
 	}
 	const pageChanged = state?.page !== next.page || state?.pageCount !== next.pageCount;

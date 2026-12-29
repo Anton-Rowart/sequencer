@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'vst3/**'
+      - 'tools/apc-switch/**'
       - '.github/workflows/build-vst3-windows.yml'
 
 permissions:
@@ -86,4 +87,22 @@ jobs:
         with:
           name: LAV-Sequencer-VST3-Windows-x64
           path: LAV-Sequencer-VST3-Windows-x64.zip
+          if-no-files-found: error
+
+      - name: Test APC switch
+        shell: pwsh
+        run: |
+          & './tools/apc-switch/LAV-APC-Switch.ps1' -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'APC switch test failed' }
+
+      - name: Package APC switch
+        shell: pwsh
+        run: |
+          Compress-Archive -Path 'tools/apc-switch/*' -DestinationPath 'LAV-APC-Switch-Windows.zip'
+
+      - name: Upload APC switch
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAV-APC-Switch-Windows
+          path: LAV-APC-Switch-Windows.zip
           if-no-files-found: error

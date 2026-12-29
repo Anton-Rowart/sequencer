@@ -13,6 +13,10 @@ Projects save their tracks and patterns in the DAW session. The Save and Load bu
 
 The plugin consumes incoming MIDI instead of forwarding controller messages. If direct controller input is selected as a fallback, host input is ignored to avoid duplicate commands. A physical controller and Live are needed to verify this routing on the target system.
 
+## Velocity fader in FL Studio
+
+Hold a pad and move the first APC fader. The plugin accepts CC 48 on any MIDI channel. If FL Studio does not pass this CC to the VST3, link the exposed **Step Velocity Fader** parameter to the first APC fader: open the plugin wrapper's **Browse parameters**, find the parameter, choose **Link to controller**, and move the fader. The parameter only changes a pad while that pad is held. If the APC is opened directly as the plugin's controller input, direct CC input remains available.
+
 ## Build
 
 Install CMake 3.22 or newer and use JUCE 8.0.9. Then run:
